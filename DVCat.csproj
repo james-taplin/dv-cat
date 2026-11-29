@@ -1,0 +1,122 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <AssemblyName>DVCat</AssemblyName>
+    <Version>1.1.1</Version>
+    <Managed>$(DVRoot)\DerailValley_Data\Managed</Managed>
+    <Mods>$(DVRoot)\Mods</Mods>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Unity.TextMeshPro"><HintPath>$(Managed)\Unity.TextMeshPro.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="DV.Layers"><HintPath>$(Managed)\DV.Layers.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="DV.ThingTypes"><HintPath>$(Managed)\DV.ThingTypes.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.DirectorModule"><HintPath>$(Managed)\UnityEngine.DirectorModule.dll</HintPath><Private>false</Private></Reference>
+    <Compile Include="src\*.cs" />
+    
+    <Reference Include="UnityEngine.AnimationModule">
+      <HintPath>$(Managed)\UnityEngine.AnimationModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Assembly-CSharp">
+      <HintPath>$(Managed)\Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="DV.CabControls.Spec">
+      <HintPath>$(Managed)\DV.CabControls.Spec.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="DV.Interaction">
+      <HintPath>$(Managed)\DV.Interaction.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="DV.Utils">
+      <HintPath>$(Managed)\DV.Utils.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="DV.Common">
+      <HintPath>$(Managed)\DV.Common.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="WorldStreamer">
+      <HintPath>$(Managed)\WorldStreamer.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="DV.Inventory">
+      <HintPath>$(Managed)\DV.Inventory.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="DV.UIFramework">
+      <HintPath>$(Managed)\DV.UIFramework.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="DV.UI">
+      <HintPath>$(Managed)\DV.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>$(Managed)\Newtonsoft.Json.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine">
+      <HintPath>$(Managed)\UnityEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.JSONSerializeModule"><HintPath>$(Managed)\UnityEngine.JSONSerializeModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(Managed)\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.PhysicsModule">
+      <HintPath>$(Managed)\UnityEngine.PhysicsModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.ParticleSystemModule">
+      <HintPath>$(Managed)\UnityEngine.ParticleSystemModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.AudioModule">
+      <HintPath>$(Managed)\UnityEngine.AudioModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.InputLegacyModule">
+      <HintPath>$(Managed)\UnityEngine.InputLegacyModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.IMGUIModule">
+      <HintPath>$(Managed)\UnityEngine.IMGUIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.AssetBundleModule">
+      <HintPath>$(Managed)\UnityEngine.AssetBundleModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.ImageConversionModule">
+      <HintPath>$(Managed)\UnityEngine.ImageConversionModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityModManager">
+      <HintPath>$(Managed)\UnityModManager\UnityModManager.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(Managed)\UnityModManager\0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="custom_item_mod">
+      <HintPath>$(Mods)\custom_item_mod\custom_item_mod.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="custom_item_components">
+      <HintPath>$(Mods)\custom_item_mod\custom_item_components.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="DV.TerrainSystem">
+      <HintPath>$(Managed)\DV.TerrainSystem.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>
+
+

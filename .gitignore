@@ -1,0 +1,7 @@
+bin/
+obj/
+build/
+payload/
+vendor/
+.vs/
+*.user

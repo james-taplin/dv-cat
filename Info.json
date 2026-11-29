@@ -1,0 +1,16 @@
+{
+  "Id": "DVCat",
+  "DisplayName": "DV CAT (1.1.1 beta)",
+  "Author": "James",
+  "Version": "1.1.1",
+  "ManagerVersion": "0.27.3",
+  "MultiplayerCompatibility": "Client",
+  "AssemblyName": "DVCat.dll",
+  "EntryMethod": "DVCat.Main.Load",
+  "Requirements": [
+    "custom_item_mod-0.2.0"
+  ],
+  "LoadAfter": [
+    "custom_item_mod"
+  ]
+}

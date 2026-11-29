@@ -1,0 +1,61 @@
+CREDITS AND LICENSE
+
+DV CAT's original code and project-created assets are released under the MIT License.
+Copyright (c) 2026 James Taplin. See LICENSE.txt for the full terms.
+The Altfuture content listed below is excluded from this licence grant.
+
+Original cat content: Altfuture, makers of Derail Valley.
+
+Original cat mesh and UV layout
+
+The following bundled meshes use the original Altfuture cat surface and UV layout:
+
+VanillaEnhancedSkin in ownedcatlocal: body with the companion rig and weights.
+VanillaEnhancedMouthSkin in ownedcatmouth: body with the added mouth and jaw work.
+furmesh in ownedcatfur: a copy of that surface for the fur layers.
+
+The companion rig, weights, mouth changes and fur system are by James.
+
+Original animation sources
+
+The following Altfuture animations were transferred to the companion rig and are included in ownedcatlocal:
+
+CatSimple_Eating
+CatSimple_Idle_1
+CatSimple_Lick
+CatSimple_Run_F_RM
+CatSimple_Scratching
+CatSimple_Sit_loop_1
+CatSimple_Walk_F_RM
+
+NativeTrot in cattransitionsauthoring uses Altfuture's CatSimple_Trot_F_RM, transferred to the companion rig.
+
+Content read from the game
+
+The original street-cat prefabs and coat materials are read from Derail Valley at runtime:
+
+CatSimpleBlack_rigged
+CatSimpleGray_rigged
+CatSimpleWhiteSpotted_rigged
+CatSimpleYellow_rigged
+
+Their Black, Gray, White Spotted and Yellow coat textures are Altfuture content. These original coat textures are not included in the installable mod ZIP.
+
+Project work
+
+Companion rig, fur, mouth changes and new animations: James.
+All 63 cat sounds: recorded, selected and prepared by James.
+
+Requirements
+
+newman55: Unity Mod Manager.
+Tostiman: Custom Item Mod.
+These are required separate downloads and are not included in the installable mod ZIP.
+
+James Taplin: mod design, fur, companion rig, new animations, sound recordings and gameplay testing.
+Claude/Codex: development assistance, 3D tooling, coding, implementation and validation.
+
+Permission
+
+Permission to redistribute the included Altfuture-derived mesh and animation content is unclear.
+The MIT licence does not grant permission to redistribute Altfuture's content.
