@@ -139,6 +139,15 @@ namespace DVCat
             bool staysInCab = l.from != null && l.to != null && l.from.cab && l.to.cab;
             if (moving && (l.kind == CatLinkKind.Leap || l.kind == CatLinkKind.Drop) && !MayJumpWhileMoving(l)) return false;
             if (cabOnly && !staysInCab) return false;
+            // 1.1.3: console ban. In the cab only walks and single steps, never onto a surface more than
+            // a step above the cab floor; a cat already up high may still take a way down.
+            if (cabOnly && ConsoleBanned)
+            {
+                var fromMap = area.maps[p.fromMap]; var toMap = area.maps[p.toMap];
+                bool wayDown = Raised(fromMap, l.from) && l.to.y < l.from.y;
+                bool smallStep = l.kind == CatLinkKind.WalkOver || l.kind == CatLinkKind.StepUp || l.kind == CatLinkKind.StepDown;
+                if (!wayDown && (!smallStep || Raised(toMap, l.to))) return false;
+            }
             if (exteriorOnly && l.to != null && l.to.cab) return false;
             if (l.door != null && !assumeDoorsOpen && !DoorOpen(car, l.door)) return false;
             return true;
@@ -200,7 +209,7 @@ namespace DVCat
 
         void QueueRoute(VehicleArea area, PlanNode start, List<PlanLink> route, Vector3? finish, string activity, bool hurry)
         {
-            legs.Clear();
+            legs.Clear(); boardStall.RoutePlanned(); callStall.RoutePlanned();
             var at = start.at; var patch = start.patch; int map = start.map;
             foreach (var p in route)
             {
@@ -232,6 +241,21 @@ namespace DVCat
             if (lastPlanFailure == purpose) return;
             lastPlanFailure = purpose;
             Journal("NO ROUTE " + purpose);
+        }
+
+        // 1.1.3: the cat lives in a cab, where the cab temperament and console ban apply.
+        bool CabResident => Intent == Intention.StayCab && support != null && support.car;
+        static bool ConsoleBanned => Main.Settings.CatConsoleBan;
+        // One StepUp's largest rise, with a little measuring tolerance.
+        internal const float ConsoleRise = .38f;
+
+        // The cab floor is its largest cab surface; anything more than a step above it counts as the console.
+        internal static bool Raised(CatSurfaceMap map, CatSurfaceMap.Patch patch)
+        {
+            if (map == null || patch == null || !patch.cab) return false;
+            CatSurfaceMap.Patch floor = null;
+            foreach (var p in map.Patches) if (p.cab && (floor == null || p.area > floor.area)) floor = p;
+            return floor != null && patch.y > floor.y + ConsoleRise;
         }
 
         static IEnumerable<CatSurfaceMap.Patch> FloorPatches(CatSurfaceMap map)
@@ -274,16 +298,26 @@ namespace DVCat
             }
             lostAt = null;
             var area = BuildArea(car);
-            if (area == null) { wait = .2f; return; }
+            if (area == null)
+            {
+                // Coupled vehicles are still being measured.
+                if (Intent == Intention.Follow || SeekingCab) SetStatus(MeasuringStatus);
+                wait = .2f; return;
+            }
+            if (Status == MeasuringStatus) SetStatus("Choosing a route");
             float yaw = Quaternion.Inverse(frame.rotation).eulerAngles.y + transform.eulerAngles.y;
             var start = new PlanNode { map = 0, patch = cell.patch, at = local, yaw = yaw };
             if (Intent == Intention.Follow) { PlanToGround(area, start); return; }
             if (SeekingCab) { PlanToCab(area, start, true); return; }
             bool cabOnly = Intent == Intention.StayCab;
-            // Moving or resting turn and turn about.
-            if (activityDecisions++ % 2 == 1 && cell.edge >= 2)
+            // 1.1.3: with the console banned, a cat already up there makes its way down first.
+            bool descend = cabOnly && ConsoleBanned && Raised(map, cell.patch);
+            float temperament = CatCabTemperament.Value;
+            // Outside the cab, moving or resting turn and turn about; in the cab the temperament decides.
+            bool activityTurn = cabOnly ? Random.value >= CatCabTemperament.WalkChance(temperament) : activityDecisions++ % 2 == 1;
+            if (activityTurn && !descend && cell.edge >= 2)
             {
-                string choice = AutomaticActivities[activityChoice++ % AutomaticActivities.Length];
+                string choice = cabOnly ? CatCabTemperament.Pick(temperament) : AutomaticActivities[activityChoice++ % AutomaticActivities.Length];
                 if (choice.StartsWith("Rub")) { if (Separation < 3 && BeginVehicleRub(choice, map, cell.patch)) return; }
                 // On a running board a turn on the spot would leave it facing across, into the body.
                 else if (!(cell.patch.Narrow && choice.StartsWith("StepTurn"))) { StartGroundActivity(choice); return; }
@@ -291,12 +325,18 @@ namespace DVCat
             // Exploring stays up on the vehicle; only now and then does the cat use the ground to get about.
             bool viaGround = !cabOnly && Random.value < .12f;
             var reachable = Reach(area, 0, cell.patch, local, yaw, p => LinkAllowed(area, p, false, cabOnly, !cabOnly) && (viaGround || (p.link.kind != CatLinkKind.Board && p.link.kind != CatLinkKind.Deboard)));
-            var places = reachable.Values.Where(n => n.patch != null && (!cabOnly || n.patch.cab) && (cabOnly || !n.patch.cab)).ToList();
+            var places = reachable.Values.Where(n => n.patch != null && (!cabOnly || n.patch.cab) && (cabOnly || !n.patch.cab)
+                && !(cabOnly && ConsoleBanned && Raised(area.maps[n.map], n.patch))).ToList();
+            var others = places.Where(n => n.patch != cell.patch && n.patch.area >= .05f).ToList();
+            if (descend && others.Count == 0)
+            {
+                if (TryCabFallback(car)) { Journal("FALLBACK teleported to the cab floor: console banned and no way down"); return; }
+                wait = Random.Range(2f, 5f); return;
+            }
             if (places.Count == 0) { wait = Random.Range(2f, 5f); return; }
             PlanNode target;
-            var others = places.Where(n => n.patch != cell.patch && n.patch.area >= .05f).ToList();
             bool roomHere = cell.patch.area >= .6f;
-            if (others.Count > 0 && (!roomHere || Random.value < .35f))
+            if (others.Count > 0 && (descend || !roomHere || Random.value < .35f))
             {
                 // Nearer surfaces are likelier, but anywhere reachable can be chosen.
                 float total = others.Sum(n => 1f / (2f + n.cost));
@@ -330,6 +370,7 @@ namespace DVCat
             var open = Reach(area, start.map, start.patch, start.at, start.yaw, p => LinkAllowed(area, p, false, false, false)).Values.Where(IsFloor).OrderBy(n => n.cost).FirstOrDefault();
             if (open != null)
             {
+                noRouteTime = 0;
                 var route = RouteTo(open);
                 JournalRoute("to cab", route, open.cost);
                 QueueRoute(area, start, route, ChooseSpot(open.patch, open.at, 2.5f), null, hurry);
@@ -343,6 +384,7 @@ namespace DVCat
                 if (noRouteTime >= 30 && TryCabFallback(area.cars[homeIndex])) Journal("FALLBACK teleported into cab: no route found");
                 return false;
             }
+            noRouteTime = 0;
             var full = RouteTo(blocked);
             int firstDoor = full.FindIndex(p => p.link.door != null);
             if (firstDoor < 0) return false;
@@ -383,7 +425,7 @@ namespace DVCat
         {
             if (!Visual.activeSelf) Visual.SetActive(true);
             var map = CurrentMap;
-            if (map == null) { Sample("CatSimple_Idle_1", clock, dt); SetStatus("Measuring this vehicle"); return; }
+            if (map == null) { Sample("CatSimple_Idle_1", clock, dt); SetStatus(MeasuringStatus); return; }
             if (legs.Count > 0 && legs.Peek().type == LegType.DoorWait) { TickDoorWait(legs.Peek(), dt); return; }
             if (TickLocalTask(dt)) return;
             if (requestedActivity != null)
@@ -501,7 +543,7 @@ namespace DVCat
             if (walk != null) legs.Enqueue(new Leg { type = LegType.Walk, car = car, map = map, patch = walkPatch, path = walk, hurry = hurry });
         }
 
-        void FinishLeg() { legs.Dequeue(); if (legs.Count == 0) { AddVisited(support.car ? support.local : Vector3.zero); wait = Random.Range(4f, 11f); Capture(); alignPending = true; } }
+        void FinishLeg() { legs.Dequeue(); if (legs.Count == 0) { AddVisited(support.car ? support.local : Vector3.zero); wait = CabResident ? CatCabTemperament.Pause(CatCabTemperament.Value) : Random.Range(4f, 11f); Capture(); alignPending = true; } }
 
         // The cab test uses the measured surface, so a paw over the volume's edge doesn't count as leaving.
         CatNavigation.Place AnchorOnVehicle(Vector3 point, TrainCar car)
@@ -780,7 +822,7 @@ namespace DVCat
             if (!loco.Still) { TickGroundFollow(dt, transform.position + transform.forward, 1f, 1f, false, "Slowing down"); return true; }
             var car = BoardTarget;
             var area = BuildArea(car);
-            if (area == null) { Sample("CatSimple_Idle_1", clock, dt); SetStatus("Measuring this vehicle"); return true; }
+            if (area == null) { Sample("CatSimple_Idle_1", clock, dt); SetStatus(MeasuringStatus); return true; }
             wait -= dt;
             if (wait > 0) { GroundRest("Looking for a way aboard", dt); return true; }
             var start = new PlanNode { map = 0, patch = null, at = transform.position, yaw = 0 };

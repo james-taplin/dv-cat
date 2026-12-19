@@ -178,7 +178,7 @@ namespace DVCat
         {
             bool outside = !PlayerManager.Car || support.car && !CatExplorationArea.Of(support.car).Contains(PlayerManager.Car);
             intent.Call(PlayerManager.Car, outside);
-            requestedActivity = null; callElapsed = 0; following = OnGround; ClearGroundTravel();
+            requestedActivity = null; callStall.Reset(); following = OnGround; ClearGroundTravel();
             Journal("CALL received; player car=" + (intent.callCab ? intent.callCab.name : "none") + " separation=" + Separation.ToString("F1") + " state=" + NavigationState + " activity=" + (activityName ?? "none"));
             if (active == null && activity == null) { CancelPlan(); wait = 0; }
             // A cat that is properly lying down wakes first and says nothing yet.
@@ -202,8 +202,11 @@ namespace DVCat
             if (name == "Sit") { if (activity == null) StartRest("Sit", CatPose.Sit, 8); return; }
             DebugResult = activity == null && StartClip(name) ? "Playing checked " + name : "Pose unavailable or obstructed";
         }
+        // Why the last radio placement check failed, when there is a more useful reason than "no safe surface".
+        internal string PlacementRefusal { get; private set; }
         internal bool RadioPlacement(Vector3 origin, Vector3 forward, bool commit)
         {
+            PlacementRefusal = null;
             if (!committed || active != null || activity != null && !actions.IsRest || !OwnedCatRuntime.GameplayAllowed()) return false;
             if (!Physics.Raycast(origin, forward, out var hit, 50, OwnedCatPhysics.Clearance, QueryTriggerInteraction.Ignore) || !CatNavigationWorld.Usable(hit.collider) || hit.normal.y < .82f) return false;
             var car = TrainCar.Resolve(hit.collider.gameObject);
@@ -213,6 +216,13 @@ namespace DVCat
             int heading = Heading;
             if (car) { if (!OnMapped(hit.point, car) && !world.Support(place, heading)) { if (commit) Journal("PLACE refused on " + car.name + ": no standable surface at that spot"); return false; } }
             else if (!Ground(hit.point, out var groundPoint) || Vector3.Distance(hit.point, groundPoint) > .05f) { if (commit) Journal("PLACE refused on ground"); return false; }
+            // 1.1.3: with the console banned, not onto a cab surface more than a step above the cab floor.
+            if (car && ConsoleBanned)
+            {
+                var map = CatVehicleMaps.Get(car, library);
+                var cell = map?.Nearest(CatNavigationWorld.CarFrame(car).InverseTransformPoint(hit.point), .15f, .12f);
+                if (cell != null && Raised(map, cell.patch)) { PlacementRefusal = "Console banned"; if (commit) Journal("PLACE refused on " + car.name + ": console banned"); return false; }
+            }
             if (commit)
             {
                 CancelPlan(); CancelActivity(); ClearGroundTravel();
@@ -247,12 +257,17 @@ namespace DVCat
             var terrain = SingletonBehaviour<TerrainGrid>.Instance;
             return WorldStreamingInit.IsLoaded && !UnloadWatcher.isUnloading && !FastTravelController.IsFastTravelling && terrain && terrain.IsInLoadedCell(point);
         }
-        internal static bool TryRebindSaved(OwnedCatLibrary library, GameObject template, CatRecord record, out OwnedCatBody rebound, bool following = false)
+        // 1.2: homeGone places the cat beside the player whatever the saved position, because its home loco no longer exists.
+        internal static bool TryRebindSaved(OwnedCatLibrary library, GameObject template, CatRecord record, out OwnedCatBody rebound, bool following = false, bool homeGone = false)
         {
             rebound = null; var player = PlayerManager.PlayerTransform;
-            if (!following || !player || !OwnedCatRuntime.SimulationAllowed() || record.AbsolutePosition == null || record.AbsolutePosition.Length != 3) return false;
-            var saved = new Vector3((float)record.AbsolutePosition[0], (float)record.AbsolutePosition[1], (float)record.AbsolutePosition[2]) + WorldMover.currentMove;
-            if (Vector3.ProjectOnPlane(player.position - saved, Vector3.up).magnitude <= ReturnRadius) return false;
+            if (!(following || homeGone) || !player || !OwnedCatRuntime.SimulationAllowed()) return false;
+            if (!homeGone)
+            {
+                if (record.AbsolutePosition == null || record.AbsolutePosition.Length != 3) return false;
+                var saved = new Vector3((float)record.AbsolutePosition[0], (float)record.AbsolutePosition[1], (float)record.AbsolutePosition[2]) + WorldMover.currentMove;
+                if (Vector3.ProjectOnPlane(player.position - saved, Vector3.up).magnitude <= ReturnRadius) return false;
+            }
             for (int i = 0; i < 17; i++)
             {
                 float radius = i == 0 ? 0 : i <= 8 ? 1.5f : 3;

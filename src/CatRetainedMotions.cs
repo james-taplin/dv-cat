@@ -47,31 +47,43 @@ namespace DVCat
                 return (2*u3-3*u2+1)*a+(u3-2*u2+u)*span*va.Value+(-2*u3+3*u2)*b+(u3-u2)*span*vb.Value;
             }
         }
-        sealed class Bundle { public string file,sha256;public string[] names; }
+        internal sealed class Bundle { public string file,sha256;public string[] names; }
         internal sealed class SupportEpisode { public string foot;public float first,last; }
         internal sealed class ContactPoint { public float s,x,y,z;public string foot; }
-        sealed class Manifest { public int schema;public Bundle[] bundles,assets;public Motion[] clips;public Dictionary<string,string> selections; }
+        internal sealed class Manifest { public int schema;public Bundle[] bundles,assets;public Motion[] clips;public Dictionary<string,string> selections; }
 #pragma warning restore 0649
         readonly List<AssetBundle> bundles=new List<AssetBundle>();
         internal readonly Dictionary<string,Motion> Motions=new Dictionary<string,Motion>();
-        internal static CatRetainedMotions Load(string directory,Dictionary<string,AnimationClip> clips)
+        internal static CatRetainedMotions Load(string directory,Dictionary<string,AnimationClip> clips)=>Load(directory,clips,Read(directory),AssetBundle.LoadFromFile);
+        // File-only work (manifest, membership and bundle hashes) with no Unity calls, so the
+        // library may run it on a worker thread. Every hash is checked before any bundle opens.
+        internal static Manifest Read(string directory)
         {
             string file=Path.Combine(directory,"retained-cat-runtime.json");if(!File.Exists(file))return null;
+            var data=JsonConvert.DeserializeObject<Manifest>(File.ReadAllText(file));
+            bool resolved=data!=null&&data.schema==3,extended=data!=null&&data.schema>=2;
+            if(data==null||(data.schema!=1&&!extended)||data.schema>3||data.bundles==null||data.bundles.Length!=(resolved?21:extended?14:12)||data.clips==null||data.clips.Length!=(resolved?59:extended?53:47))
+                throw new InvalidDataException("Retained cat manifest membership mismatch");
+            if(resolved){
+                if(data.assets==null||data.assets.Length!=26||data.selections==null||data.selections.Count!=134)throw new InvalidDataException("Resolved asset selection incomplete");
+                foreach(var asset in data.assets)Verify(directory,asset);
+            }
+            foreach(var b in data.bundles){
+                if(resolved&&!data.assets.Any(a=>a.file==b.file&&a.sha256==b.sha256))throw new InvalidDataException("Unverified retained bundle selection: "+b.file);
+                if(!resolved)Verify(directory,b);
+            }
+            return data;
+        }
+        internal static IEnumerable<string> BundleFiles(string directory,Manifest data)=>data==null?Enumerable.Empty<string>():data.bundles.Select(b=>Path.Combine(directory,b.file));
+        internal static CatRetainedMotions Load(string directory,Dictionary<string,AnimationClip> clips,Manifest data,Func<string,AssetBundle> open)
+        {
+            if(data==null)return null;
             var result=new CatRetainedMotions();
             try{
-                var data=JsonConvert.DeserializeObject<Manifest>(File.ReadAllText(file));
-                bool resolved=data!=null&&data.schema==3,extended=data!=null&&data.schema>=2;
-                if(data==null||(data.schema!=1&&!extended)||data.schema>3||data.bundles==null||data.bundles.Length!=(resolved?21:extended?14:12)||data.clips==null||data.clips.Length!=(resolved?59:extended?53:47))
-                    throw new InvalidDataException("Retained cat manifest membership mismatch");
-                if(resolved){
-                    if(data.assets==null||data.assets.Length!=26||data.selections==null||data.selections.Count!=134)throw new InvalidDataException("Resolved asset selection incomplete");
-                    foreach(var asset in data.assets)Verify(directory,asset);
-                }
+                bool resolved=data.schema==3,extended=data.schema>=2;
                 foreach(var b in data.bundles){
-                    if(resolved&&!data.assets.Any(a=>a.file==b.file&&a.sha256==b.sha256))throw new InvalidDataException("Unverified retained bundle selection: "+b.file);
-                    if(!resolved)Verify(directory,b);
                     string path=Path.Combine(directory,b.file);
-                    var bundle=AssetBundle.LoadFromFile(path);if(!bundle)throw new IOException("Cannot load "+b.file);result.bundles.Add(bundle);
+                    var bundle=open(path);if(!bundle)throw new IOException("Cannot load "+b.file);result.bundles.Add(bundle);
                     var members=bundle.LoadAllAssets<AnimationClip>();
                     if(members.Length!=b.names.Length||members.Any(c=>!c||!b.names.Contains(c.name)))throw new InvalidDataException("Retained bundle members differ: "+b.file);
                     foreach(var c in members){

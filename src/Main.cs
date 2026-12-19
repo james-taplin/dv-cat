@@ -22,6 +22,11 @@ namespace DVCat
         public float CatVoiceVolume = 1f;
         public float CatChattiness = 1f;
         public float CatLedgeArea = .03f;
+        // 1.1.3: cab temperament, 0 Ragdoll (calmest) to 1 Ginger (liveliest); and the console ban.
+        public float CatCabTemperament = 1f;
+        public bool CatConsoleBan;
+        // 1.2: occasional one-line messages about what a named cat is up to.
+        public bool CatThoughts = true;
         public override void Save(UnityModManager.ModEntry entry) { Save(this, entry); }
     }
 
@@ -57,6 +62,7 @@ namespace DVCat
                 owner.AddComponent<MeatParcelShortcut>();
                 cats = owner.AddComponent<OwnedCatRuntime>();
                 overlay = owner.AddComponent<CatNavOverlay>();
+                owner.AddComponent<CatThoughtDisplay>();
                 CatJournal.Open(entry.Path);
                 entry.OnGUI = DrawSettings;
                 entry.OnSaveGUI = e => Settings.Save(e);
@@ -109,6 +115,8 @@ namespace DVCat
 
         static void DrawSettings(UnityModManager.ModEntry entry)
         {
+            if(cats)cats.DrawName();
+            Settings.CatThoughts = GUILayout.Toggle(Settings.CatThoughts,"Show my cat's thoughts now and then (your cat needs a name)");
             GUILayout.Label(cats ? cats.Status : "Cat runtime unavailable");
             GUILayout.Label("Cat alpha: hold Rabbit Meat, aim close at a native street cat and left-click. One owned cat per save.");
             GUILayout.Label("DV CAT radio: call your cat or aim to place it. Blue means supported, red means unavailable.");
@@ -125,6 +133,10 @@ namespace DVCat
             GUILayout.Label("Above 100% the cat carries further rather than getting louder up close. Ctrl+Shift+F10 plays each cat sound in turn. Click your cat with an empty hand to pet it.");
             GUILayout.Label("Cat chattiness "+(Settings.CatChattiness<.01f?"off (only answers and needs)":Mathf.RoundToInt(Settings.CatChattiness*100)+"%"));
             Settings.CatChattiness = GUILayout.HorizontalSlider(Settings.CatChattiness,0f,2f);
+            GUILayout.Label("Cat behaviour in the cab: "+CatCabTemperament.Name(Settings.CatCabTemperament)+"   (Ragdoll · Torty · Tuxedo · Ginger)");
+            Settings.CatCabTemperament = GUILayout.HorizontalSlider(Settings.CatCabTemperament,0f,1f);
+            GUILayout.Label("Ragdoll moves least and sleeps most; Ginger is the most restless. Only affects the cat while it stays in a cab. Any cat may sleep 5 to 30 minutes.");
+            Settings.CatConsoleBan = GUILayout.Toggle(Settings.CatConsoleBan,"Ban cat from the console (in the cab, only small steps up or down; outside surfaces as usual)");
             GUILayout.Label("Smallest ledge the cat will use: "+Mathf.RoundToInt(CatSurfaceMap.LedgeArea*10000)+" cm² (about "+Mathf.RoundToInt(Mathf.Sqrt(CatSurfaceMap.LedgeArea)*100)+" cm square)");
             Settings.CatLedgeArea = GUILayout.HorizontalSlider(Settings.CatLedgeArea,CatSurfaceMap.LedgeAreaMin,CatSurfaceMap.LedgeAreaMax);
             GUILayout.Label("Smaller lets the cat use tiny ledges and steps; larger keeps it to roomier surfaces. Vehicles are re-measured when this changes.");

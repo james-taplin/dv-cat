@@ -35,12 +35,66 @@ namespace DVCat
         GameObject assetHost;
         OwnedCatLibrary library;
         string libraryError;
-        OwnedCatLibrary Library {
-            get {
-                if (library == null) try { library = OwnedCatLibrary.Load(Main.Entry.Path); }
-                catch (Exception e) { libraryError = e.Message; throw; }
-                return library;
+        Coroutine libraryLoad;
+        IEnumerator<object> librarySteps;
+        // Callers check that loading has finished; nothing loads on demand during play.
+        OwnedCatLibrary Library => library ?? throw new InvalidOperationException("Cat library is still loading");
+
+        // 1.1.2: the library loads in the background from session start, instead of all at once
+        // on the first adoption or restore. File work runs on a worker thread; bundles open
+        // asynchronously; the remaining Unity work is sliced across frames.
+        void EnsureLibrary()
+        {
+            if (library != null || libraryError != null || libraryLoad != null) return;
+            libraryLoad = StartCoroutine(LoadLibrary(Main.Entry.Path));
+        }
+
+        IEnumerator LoadLibrary(string directory)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var reading = System.Threading.Tasks.Task.Run(() => OwnedCatLibrary.Prepared.Read(directory));
+            while (!reading.IsCompleted) yield return null;
+            if (reading.IsFaulted) { FailLibrary(reading.Exception.GetBaseException()); yield break; }
+            OwnedCatLibrary loaded = null;
+            librarySteps = OwnedCatLibrary.LoadStaged(directory, reading.Result, true, l => loaded = l).GetEnumerator();
+            var slice = new System.Diagnostics.Stopwatch();
+            double longest = 0; int frames = 0;
+            while (true)
+            {
+                object step = null; bool more; Exception failure = null;
+                slice.Restart();
+                // Light steps may share a frame; a heavy step always gets a frame of its own.
+                do
+                {
+                    var single = System.Diagnostics.Stopwatch.StartNew();
+                    try { more = librarySteps.MoveNext(); step = more ? librarySteps.Current : null; }
+                    catch (Exception ex) { failure = ex; more = false; }
+                    longest = Math.Max(longest, single.Elapsed.TotalMilliseconds);
+                } while (more && step == null && slice.ElapsedMilliseconds < 4);
+                if (failure != null) { librarySteps = null; FailLibrary(failure); yield break; }
+                if (!more) break;
+                frames++;
+                yield return step;
             }
+            librarySteps = null; libraryLoad = null; library = loaded;
+            Main.Entry.Logger.Log("Cat library ready in " + clock.Elapsed.TotalSeconds.ToString("F1") + " s over " + frames +
+                " frames; longest main-thread step " + longest.ToString("F0") + " ms");
+        }
+
+        void FailLibrary(Exception ex)
+        {
+            libraryLoad = null; libraryError = ex.Message;
+            Main.Entry.Logger.LogException(ex);
+        }
+
+        void StopLibraryLoad()
+        {
+            if (libraryLoad != null) StopCoroutine(libraryLoad);
+            libraryLoad = null;
+            // Disposing the steps releases every bundle a part-built library opened.
+            try { librarySteps?.Dispose(); }
+            catch (Exception ex) { Main.Entry.Logger.LogException(ex); }
+            librarySteps = null;
         }
         internal OwnedCatLibrary LoadedLibrary => library;
         SaveGameManager saves;
@@ -52,8 +106,14 @@ namespace DVCat
         bool lateAttach;
         float nextRestore;
         float restoreSince = -1;
+        float nextCoatProbe;
+        float homeMissingSince = -1;
+        string lastWait;
         bool followRestore;
-        internal bool CanAbandon => saves && !dataBlocked && state?.Cat != null && !state.ConsumptionUncertain;
+        bool HasUsableCat => saves && !dataBlocked && state?.Cat != null && !state.ConsumptionUncertain;
+        internal bool CatNamed => HasUsableCat && state.Cat.Named;
+        internal string CatName => CatNamed ? state.Cat.Name : null;
+        internal bool CanAbandon => HasUsableCat && !state.Cat.Named;
         OwnedCatBody body, touchFor;
         internal OwnedCatBody RadioBody => body && body.isActiveAndEnabled ? body : null;
         ItemBase held;
@@ -64,6 +124,42 @@ namespace DVCat
         int queuedFrame;
         float nextError;
         public string Status { get; private set; } = "Cat: waiting for session";
+
+        string nameDraft = "", draftFor;
+        // 1.2: the name is part of the cat's record, so it belongs to this save and is kept when the game saves.
+        // The controls are always drawn, only disabled, so the layout never changes between GUI events.
+        internal void DrawName()
+        {
+            bool usable = HasUsableCat;
+            string owner = usable ? state.Cat.Id : null;
+            if (Event.current.type == EventType.Layout && draftFor != owner)
+            { draftFor = owner; nameDraft = usable ? state.Cat.Name ?? "" : ""; }
+            bool enabled = GUI.enabled;
+            GUILayout.Label("My Name Is...");
+            GUI.enabled = enabled && usable;
+            nameDraft = GUILayout.TextField(nameDraft, CatRecord.MaximumName, GUILayout.Width(300));
+            GUILayout.BeginHorizontal();
+            GUI.enabled = enabled && usable && CatRecord.CleanName(nameDraft) != null;
+            if (GUILayout.Button("Apply", GUILayout.Width(148))) SetName(CatRecord.CleanName(nameDraft));
+            GUI.enabled = enabled && usable && (state.Cat.Named || nameDraft.Length > 0);
+            if (GUILayout.Button("Clear", GUILayout.Width(148))) SetName(null);
+            GUILayout.EndHorizontal();
+            GUI.enabled = enabled;
+            GUILayout.Label(!usable ? "Load a save with your own cat to name it."
+                : state.Cat.Named ? state.Cat.Name + " can't be abandoned while named. Clear the name to allow it. Kept when the game saves."
+                : "Your cat has no name. A named cat can't be abandoned.");
+        }
+
+        void SetName(string name)
+        {
+            if (!HasUsableCat) return;
+            // A focused text field keeps showing its own text until it loses focus.
+            GUI.FocusControl(null);
+            nameDraft = name ?? "";
+            if (state.Cat.Name == name) return;
+            state.Cat.Name = name;
+            Main.Entry.Logger.Log(name == null ? "Cat name cleared; it can be abandoned again" : "Cat named " + name + "; it can't be abandoned");
+        }
 
         int choice;
         string[] actionChoices;
@@ -138,6 +234,7 @@ namespace DVCat
 
                 if (dataBlocked || state.ConsumptionUncertain) { ClearHover(); DetachHeld(); return; }
                 if (libraryError != null) { Status = "Cat assets unavailable: " + libraryError; return; }
+                EnsureLibrary();
                 if (state.Cat == null)
                 {
                     TrackHeld();
@@ -153,7 +250,8 @@ namespace DVCat
                     body.ReleaseAnimation(); Destroy(body.gameObject); body = null;
                     restoreSince = Time.unscaledTime; nextRestore = 0;
                 }
-                if (state.Cat != null && !body && Time.unscaledTime >= nextRestore)
+                if (state.Cat != null && !body && !HasCoat(state.Cat.Appearance)) ProbeCoats();
+                if (state.Cat != null && !body && library != null && Time.unscaledTime >= nextRestore)
                 {
                     nextRestore = Time.unscaledTime + 2f;
                     if (restoreSince < 0) restoreSince = Time.unscaledTime;
@@ -166,9 +264,14 @@ namespace DVCat
                         OwnedCatBody.TryRebindSaved(Library, recoveryTemplate, state.Cat, out var rebound, followRestore || state.Cat.Mode == "Outdoor"))
                     { body = rebound; body.Diagnostic = message => Main.Entry.Logger.Log(message); Report("Owned cat rebound to checked player-area support"); }
                     else Restore();
-                    if (body) { restoreSince = -1; followRestore = false; }
+                    if (body)
+                    {
+                        if (lastWait != null) Main.Entry.Logger.Log("Cat restored after waiting " + (Time.unscaledTime - restoreSince).ToString("F0") + " s");
+                        restoreSince = -1; followRestore = false; lastWait = null;
+                    }
                 }
                 if (body) Status = "Cat: " + body.Status;
+                else if (library == null) Status = "Cat: getting ready (loading cat assets)";
                 else if (state.Cat == null) Status = "Cat: hold Rabbit Meat, aim close at a street cat and left-click";
             }
             catch (Exception ex)
@@ -209,7 +312,7 @@ namespace DVCat
 
         CatFeedTarget EligibleTarget(GameObject parcel)
         {
-            if (!GameplayAllowed() || !parcel || !held || held.gameObject != parcel || !heldHandler ||
+            if (library == null || !GameplayAllowed() || !parcel || !held || held.gameObject != parcel || !heldHandler ||
                 dataBlocked || state == null || state.ConsumptionUncertain) return null;
             var inventory = SingletonBehaviour<Inventory>.Instance;
             var spec = parcel.GetComponent<InventoryItemSpec>();
@@ -342,23 +445,7 @@ namespace DVCat
             try
             {
                 var owned = state.Cat;
-                bool catZone = false;
-                foreach (var entry in zone.agentPrefabs)
-                {
-                    if (entry == null || !entry.prefab || !CatRecord.IsAppearance(entry.prefab.name)) continue;
-                    catZone = true;
-                    if (owned != null && entry.prefab.name != owned.Appearance) continue;
-                    if (templates.ContainsKey(entry.prefab.name) && templates[entry.prefab.name]) continue;
-                    if (!assetHost)
-                    {
-                        assetHost = new GameObject("DVCat cat session assets");
-                        DontDestroyOnLoad(assetHost); assetHost.SetActive(false);
-                    }
-                    // An inactive clone retains skin/material/avatar/controller references across scene unload.
-                    var template = Instantiate(entry.prefab, assetHost.transform);
-                    template.name = entry.prefab.name; template.SetActive(false);
-                    templates[template.name] = template;
-                }
+                bool catZone = CaptureCoats(zone);
                 if (!catZone || Agents == null) return;
                 string key = ZoneKey(zone);
                 if (owned != null && owned.SourceKey != key) return;
@@ -382,6 +469,62 @@ namespace DVCat
             }
             catch (Exception ex) { Main.Entry.Logger.LogException(ex); }
         }
+
+        // 1.2: every street-cat coat a zone offers is kept, not only the owned cat's, and the
+        // copies last for the whole game run, so a later save load does not depend on a
+        // street-cat area streaming in again. Returns whether the zone offers cats at all.
+        bool CaptureCoats(CattleZone zone)
+        {
+            bool catZone = false;
+            foreach (var entry in zone.agentPrefabs)
+            {
+                if (entry == null || !entry.prefab || !CatRecord.IsAppearance(entry.prefab.name)) continue;
+                catZone = true;
+                if (HasCoat(entry.prefab.name)) continue;
+                if (!assetHost)
+                {
+                    assetHost = new GameObject("DVCat cat coats");
+                    DontDestroyOnLoad(assetHost); assetHost.SetActive(false);
+                }
+                // An inactive clone retains skin/material/avatar/controller references across scene unload.
+                if (templates.TryGetValue(entry.prefab.name, out var stale) && stale) Destroy(stale);
+                var template = Instantiate(entry.prefab, assetHost.transform);
+                template.name = entry.prefab.name; template.SetActive(false);
+                templates[template.name] = template;
+                Main.Entry.Logger.Log("Cat coat captured: " + template.name);
+            }
+            return catZone;
+        }
+
+        bool HasCoat(string appearance)
+        {
+            if (!templates.TryGetValue(appearance, out var template) || !template) return false;
+            var skin = template.GetComponentInChildren<SkinnedMeshRenderer>(true);
+            return skin && skin.sharedMaterial;
+        }
+
+        // 1.2: while the owned cat waits for its coat, look through every loaded cat zone,
+        // including zones whose street cats have not spawned because the player is not close.
+        void ProbeCoats()
+        {
+            if (Time.unscaledTime < nextCoatProbe) return;
+            nextCoatProbe = Time.unscaledTime + 5f;
+            foreach (var zone in Resources.FindObjectsOfTypeAll<CattleZone>())
+                if (zone && zone.agentPrefabs != null) CaptureCoats(zone);
+        }
+
+        // 1.2: the reason the owned cat is not in the world yet goes to Player.log and the
+        // journal once per change, not only to the settings status line.
+        void Waiting(string message)
+        {
+            Status = message;
+            if (message == lastWait) return;
+            lastWait = message;
+            Main.Entry.Logger.Log(message);
+            CatJournal.Write("RESTORE " + message);
+        }
+
+        internal bool OwnsCat => saves && state?.Cat != null;
 
         static string ZoneKey(CattleZone zone)
         {
@@ -407,18 +550,42 @@ namespace DVCat
         void Restore()
         {
             GameObject template;
-            if (!templates.TryGetValue(state.Cat.Appearance, out template) || !template)
-            { Status = "Cat: ownership retained, restoration pending a normal cat-zone load"; return; }
+            TrainCar home = null;
+            var registry = SingletonBehaviour<TrainCarRegistry>.Instance;
+            if (state.Cat.Mode == "Cab") home = registry ? registry.GetTrainCarByCarGuid(state.Cat.HomeGuid) : null;
+            string where = state.Cat.Mode != "Cab" ? "" : home ? "; home loco " + home.ID : "; home loco not found yet";
+            if (!HasCoat(state.Cat.Appearance) || !templates.TryGetValue(state.Cat.Appearance, out template))
+            { Waiting("Cat: safe in your save; waiting for a street-cat area to load nearby for its coat" + where); return; }
+            if (state.Cat.Mode == "Cab" && !home && SimulationAllowed())
+            {
+                // 1.2: the world has loaded and the home loco is not registered: it has been deleted.
+                // After 5 s, the cat comes back beside the player instead of waiting for ever.
+                if (homeMissingSince < 0) homeMissingSince = Time.unscaledTime;
+                if (Time.unscaledTime - homeMissingSince >= 5f &&
+                    OwnedCatBody.TryRebindSaved(Library, template, state.Cat, out var beside, homeGone: true))
+                {
+                    body = beside; body.Diagnostic = message => Main.Entry.Logger.Log(message);
+                    Report("owned_cat home loco is gone; returned beside the player " + state.Cat.Id);
+                    body.Capture();
+                    homeMissingSince = -1;
+                    return;
+                }
+                Waiting("Cat: its home loco is gone; it will return beside you on the ground or in your current cab");
+                return;
+            }
+            homeMissingSince = -1;
             if (state.Cat.Mode == "Cab")
             {
-                var registry = SingletonBehaviour<TrainCarRegistry>.Instance;
-                var home = registry ? registry.GetTrainCarByCarGuid(state.Cat.HomeGuid) : null;
                 OwnedCatCab context; string reason;
                 if (!OwnedCatCab.TryCreate(home, out context, out reason))
-                { Status = "Cat: vehicle ownership retained; waiting for home vehicle and interior"; return; }
+                {
+                    Waiting(home ? "Cat: safe in your save; waiting for you to be in or beside its home loco " + home.ID
+                        : "Cat: safe in your save; its home loco is not in the world yet");
+                    return;
+                }
                 if(state.Cat.ExteriorPlacement){
                     var support=registry?registry.GetTrainCarByCarGuid(state.Cat.SupportGuid):null;
-                    if(!support||!context.InWorkingArea(support)){context.Dispose();Status="Cat: exterior ownership retained; waiting for support/coupling";return;}
+                    if(!support||!context.InWorkingArea(support)){context.Dispose();Waiting("Cat: safe in your save; waiting for the car it was sitting on beside "+home.ID);return;}
                     var frame=support.transform;var ep=state.Cat.SupportPosition;OwnedCatBody placed=null;
                     try{placed=OwnedCatBody.Prepare(Library,template,state.Cat,frame.TransformPoint(new Vector3(ep[0],ep[1],ep[2])),frame.rotation*Quaternion.Euler(0,state.Cat.SupportYaw,0),cab:context,exteriorSupport:support);placed.Diagnostic=message=>Main.Entry.Logger.Log(message);placed.Commit(false);body=placed;context=null;Report("owned_cat restored on exterior support "+state.Cat.Id);}
                     catch{if(placed)Destroy(placed.gameObject);throw;}finally{if(context!=null)context.Dispose();}return;
@@ -444,7 +611,7 @@ namespace DVCat
             var position = new Vector3((float)(a[0] + shift.x), (float)(a[1] + shift.y), (float)(a[2] + shift.z));
             if (!OwnedCatBody.Loaded(position))
             {
-                Status = "Cat: ownership retained, waiting for recorded outdoor support or ranged follow recovery"; return;
+                Waiting("Cat: safe in your save; waiting for the ground where it was left to load (or follow recovery near you)"); return;
             }
             OwnedCatBody prepared = null;
             try
@@ -488,17 +655,22 @@ namespace DVCat
             if (saves) saves.OnInternalDataUpdate -= Save;
             saves = null;
             if (body) { body.gameObject.SetActive(false); body.ReleaseAnimation(); Destroy(body.gameObject); } body = null;
+            StopLibraryLoad();
             library?.Dispose(); library = null; libraryError = null;
             actionChoices=null;choice=0;
             foreach (var target in targets) if (target) { target.SetSuppressed(false); Destroy(target.gameObject); }
             targets.Clear();
             earlyZones.Clear();
             lateAttach = false;
-            if (assetHost) Destroy(assetHost); assetHost = null; templates.Clear();
+            // 1.2: captured coats stay for the whole game run (see CaptureCoats).
             state = null; preservedRaw = null; dataBlocked = false; legacyRecord = false;
-            nextError = 0f; restoreSince = -1; followRestore = false; nextRestore = 0;
+            nextError = 0f; restoreSince = -1; followRestore = false; nextRestore = 0; nextCoatProbe = 0; lastWait = null; homeMissingSince = -1;
             Status = "Cat: waiting for session";
         }
-        void OnDestroy() { UnloadWatcher.UnloadRequested -= CloseSession; CloseSession(); }
+        void OnDestroy()
+        {
+            UnloadWatcher.UnloadRequested -= CloseSession; CloseSession();
+            if (assetHost) Destroy(assetHost); assetHost = null; templates.Clear();
+        }
     }
 }

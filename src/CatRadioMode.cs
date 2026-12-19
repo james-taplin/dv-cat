@@ -51,6 +51,8 @@ namespace DVCat
         public void Disable() { page = Page.Home; valid = false; }
         public void SetStartingDisplay() { Show(); }
 
+        static string Refusal => (Main.Cats ? Main.Cats.RadioBody : null)?.PlacementRefusal ?? "No safe surface";
+
         void Show()
         {
             var display = radio.deleteControl.display;
@@ -58,7 +60,7 @@ namespace DVCat
             {
                 case Page.Home: display.SetDisplay("DV CAT", "Cat commands", "Open"); break;
                 case Page.Call: display.SetDisplay("DV CAT", "CALL CAT", "Call"); break;
-                case Page.Place: display.SetDisplay("DV CAT", "PLACE CAT", valid ? "Place" : "No safe surface"); break;
+                case Page.Place: display.SetDisplay("DV CAT", "PLACE CAT", valid ? "Place" : Refusal); break;
                 case Page.Abandon: display.SetDisplay("DV CAT", "ABANDON", "Release cat?"); break;
                 case Page.Confirm: display.SetDisplay("DV CAT", "Release owned cat?", "Confirm"); break;
                 case Page.Back: display.SetDisplay("DV CAT", "BACK", "Exit commands"); break;
@@ -94,7 +96,13 @@ namespace DVCat
             if (page == Page.Abandon || page == Page.Confirm)
             {
                 var cats = Main.Cats;
-                if (!cats || !cats.CanAbandon) radio.deleteControl.display.SetAction("No owned cat");
+                // 1.2: a named cat stays; the name is cleared in the mod settings.
+                if (cats && cats.CatNamed)
+                {
+                    SetPage(Page.Abandon);
+                    radio.deleteControl.display.SetAction("Clear name first");
+                }
+                else if (!cats || !cats.CanAbandon) radio.deleteControl.display.SetAction("No owned cat");
                 else if (page == Page.Abandon) SetPage(Page.Confirm);
                 else if (cats.Abandon())
                 {
@@ -106,7 +114,8 @@ namespace DVCat
             var body = Main.Cats ? Main.Cats.RadioBody : null;
             if (!body)
             {
-                radio.deleteControl.display.SetAction("No owned cat");
+                // 1.2: an owned cat that has not appeared yet is not "no cat"; its reason is in Player.log and the settings status.
+                radio.deleteControl.display.SetAction(Main.Cats && Main.Cats.OwnsCat ? "Cat not here yet" : "No owned cat");
                 return;
             }
             if (page == Page.Call)
@@ -118,7 +127,7 @@ namespace DVCat
             // Revalidate the actual trigger ray even if the displayed preview is fresh.
             valid = origin && body.RadioPlacement(origin.position, origin.forward, true);
             radio.laserBeam.SetBeamColor(GetLaserBeamColor());
-            radio.deleteControl.display.SetAction(valid ? "Placed" : "No safe surface");
+            radio.deleteControl.display.SetAction(valid ? "Placed" : Refusal);
             refreshStationaryAim = nextPreview = 0;
         }
 

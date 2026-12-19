@@ -18,9 +18,11 @@ namespace DVCat
             internal readonly Shader[] Shaders;
             internal readonly Texture2D Noise, Detail, Normal, Mask;
 
-            internal Assets(string path)
+            internal Assets(string path) : this(path, AssetBundle.LoadFromFile) { }
+
+            internal Assets(string path, Func<string, AssetBundle> open)
             {
-                bundle = AssetBundle.LoadFromFile(path);
+                bundle = open(path);
                 if (!bundle) throw new IOException("Cannot open "+path);
                 try
                 {
@@ -52,7 +54,7 @@ namespace DVCat
         Material source, detailCoat, fur;
         int quality = -1, edge = -1;
         float length = -1f, growth;
-        bool detail;
+        bool detail, orphaned;
 
         internal OwnedCatFur(SkinnedMeshRenderer skin, Assets assets)
         {
@@ -71,6 +73,13 @@ namespace DVCat
             if (!skin || !skin.sharedMaterial) return;
             var settings=Main.Settings;
             var current=skin.sharedMaterial;
+            // The coat is the native cat's material. If the game destroys it while
+            // the skin shows our detail copy, keep that copy and stop touching source.
+            if(!source && current==detailCoat)
+            {
+                if(!orphaned){orphaned=true;Debug.LogWarning("DV CAT: native cat coat material was destroyed; keeping the owned detail coat");}
+                return;
+            }
             bool changed=current!=detailCoat && current!=source;
             if(changed) source=current;
             if(changed || detail!=settings.CatCoatDetail)

@@ -23,15 +23,25 @@ namespace DVCat
         internal IReadOnlyList<AudioClip> Pool(CatSound sound) => pools.TryGetValue(sound, out var list) ? list : (IReadOnlyList<AudioClip>)new AudioClip[0];
         internal bool IsCall(AudioClip clip) => calls.Contains(clip);
 
-        internal static CatVoiceBank Load(string modDirectory)
+        internal static CatVoiceBank Load(string modDirectory) => Build(Read(modDirectory));
+
+        internal sealed class Recording { internal string category, name; internal Wav wav; }
+
+        // File-only decoding with no Unity calls, so the library may run it on a worker thread.
+        internal static List<Recording> Read(string modDirectory)
         {
             string root = Path.Combine(modDirectory, "Audio", "Cat");
             if (!Directory.Exists(root)) return null;
+            return Directory.GetFiles(root, "*.wav", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal)
+                .Select(f => new Recording { category = Path.GetFileName(Path.GetDirectoryName(f)), name = Path.GetFileNameWithoutExtension(f), wav = Decode(f) }).ToList();
+        }
+
+        internal static CatVoiceBank Build(List<Recording> decoded)
+        {
+            if (decoded == null) return null;
             var bank = new CatVoiceBank();
             try
             {
-                var decoded = Directory.GetFiles(root, "*.wav", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal)
-                    .Select(f => new { category = Path.GetFileName(Path.GetDirectoryName(f)), name = Path.GetFileNameWithoutExtension(f), wav = Decode(f) }).ToList();
                 // The recordings were approved quiet, with levels relative to one another. Every one is raised
                 // by the same gain, as far as the loudest allows, so that balance is kept.
                 float peak = decoded.Count == 0 ? 1 : decoded.Max(d => d.wav.peak);
@@ -88,7 +98,7 @@ namespace DVCat
         }
 
         // Mono 16-bit PCM RIFF, the only format the approved set uses.
-        sealed class Wav { internal float[] samples; internal int rate; internal float peak; }
+        internal sealed class Wav { internal float[] samples; internal int rate; internal float peak; }
         internal static float FilePeak(string path) => Decode(path).peak;
 
         static Wav Decode(string path)

@@ -13,21 +13,36 @@ namespace DVCat
     internal sealed class CatNaturalMotion : IDisposable
     {
 #pragma warning disable 0649 // Filled from natural-motion.json.
-        sealed class Manifest { public int schema; public string bundle; public string[] names; public CatRetainedMotions.Motion[] clips; }
+        internal sealed class Manifest { public int schema; public string bundle; public string[] names; public CatRetainedMotions.Motion[] clips; }
 #pragma warning restore 0649
         AssetBundle bundle;
         internal readonly HashSet<string> Names = new HashSet<string>();
 
         internal static CatNaturalMotion Load(string directory, Dictionary<string, AnimationClip> clips, CatRetainedMotions retained)
         {
+            if (!File.Exists(Path.Combine(directory, "natural-motion.json")) || retained == null) return null;
+            return Load(directory, clips, retained, Read(directory), AssetBundle.LoadFromFile);
+        }
+
+        // File-only work with no Unity calls, so the library may run it on a worker thread.
+        internal static Manifest Read(string directory)
+        {
             string file = Path.Combine(directory, "natural-motion.json");
-            if (!File.Exists(file) || retained == null) return null;
+            if (!File.Exists(file)) return null;
+            var data = JsonConvert.DeserializeObject<Manifest>(File.ReadAllText(file));
+            if (data == null || data.schema != 1 || data.names == null || data.clips == null || data.bundle != Path.GetFileName(data.bundle)) throw new InvalidDataException("Natural-motion manifest unreadable");
+            return data;
+        }
+
+        internal static string BundleFile(string directory, Manifest data) => data == null ? null : Path.Combine(directory, data.bundle);
+
+        internal static CatNaturalMotion Load(string directory, Dictionary<string, AnimationClip> clips, CatRetainedMotions retained, Manifest data, Func<string, AssetBundle> open)
+        {
+            if (data == null || retained == null) return null;
             var result = new CatNaturalMotion();
             try
             {
-                var data = JsonConvert.DeserializeObject<Manifest>(File.ReadAllText(file));
-                if (data == null || data.schema != 1 || data.names == null || data.clips == null || data.bundle != Path.GetFileName(data.bundle)) throw new InvalidDataException("Natural-motion manifest unreadable");
-                result.bundle = AssetBundle.LoadFromFile(Path.Combine(directory, data.bundle));
+                result.bundle = open(BundleFile(directory, data));
                 if (!result.bundle) throw new IOException("Cannot load " + data.bundle);
                 var members = result.bundle.LoadAllAssets<AnimationClip>().ToDictionary(c => c.name);
                 if (members.Count != data.names.Length || data.names.Any(n => !members.ContainsKey(n))) throw new InvalidDataException("Natural-motion bundle members differ");

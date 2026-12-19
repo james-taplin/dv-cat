@@ -1,8 +1,9 @@
 {
   "Id": "DVCat",
-  "DisplayName": "DV CAT (1.1.1 beta)",
+  "DisplayName": "DV CAT (1.2.0 beta)",
   "Author": "James",
-  "Version": "1.1.1",
+  "HomePage": "https://www.nexusmods.com/derailvalley/mods/1855",
+  "Version": "1.2.0",
   "ManagerVersion": "0.27.3",
   "MultiplayerCompatibility": "Client",
   "AssemblyName": "DVCat.dll",

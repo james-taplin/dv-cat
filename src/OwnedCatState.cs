@@ -61,7 +61,8 @@ namespace DVCat
 
         public bool TryAbandon()
         {
-            if (Cat == null || ConsumptionUncertain) return false;
+            // 1.2: a named cat is never released; its name has to be cleared first.
+            if (Cat == null || ConsumptionUncertain || Cat.Named) return false;
             Cat = null;
             return true;
         }
@@ -81,6 +82,8 @@ namespace DVCat
     public sealed class CatRecord
     {
         public string Id;
+        // 1.2: optional, chosen in the mod settings. Null means unnamed; a named cat can't be abandoned.
+        public string Name;
         public string Appearance;
         // SourceKey/Slot identifies an allocation in a native zone, not an individual cat.
         public string SourceKey;
@@ -95,6 +98,19 @@ namespace DVCat
         public string SupportGuid;
         public float[] SupportPosition;
         public float SupportYaw;
+        public const int MaximumName = 32;
+        [JsonIgnore] public bool Named => !string.IsNullOrWhiteSpace(Name);
+
+        // Null when nothing readable was typed.
+        public static string CleanName(string typed)
+        {
+            if (typed == null) return null;
+            var text = new System.Text.StringBuilder();
+            foreach (char c in typed) if (!char.IsControl(c)) text.Append(c);
+            var name = text.ToString().Trim();
+            if (name.Length > MaximumName) name = name.Substring(0, MaximumName).TrimEnd();
+            return name.Length == 0 ? null : name;
+        }
         [JsonExtensionData] public IDictionary<string, JToken> Extra;
 
         public bool IsValid()

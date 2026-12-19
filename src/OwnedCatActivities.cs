@@ -56,18 +56,30 @@ namespace DVCat
             return new CatAction { clip = hold.clip, start = hold.start, seconds = seconds, loop = hold.loop, fixedPose = hold.fixedPose, hold = true, root = restRoot, facing = restFacing };
         }
 
-        IEnumerable<CatAction> RestScript(CatPose target, float seconds, CatPoseHold variant)
+        // 1.1.3: a positive sleepBudget is a cab sleep: stretches of sleep with a stir between them,
+        // resettling until the whole budget is slept rather than at most once.
+        IEnumerable<CatAction> RestScript(CatPose target, float seconds, CatPoseHold variant, float sleepBudget = 0)
         {
             while (actions.Pose != target && !actions.Stopping) yield return EdgeAction(CatMotionGraph.NextToward(actions.Pose, target));
+            float slept = 0;
             for (int cycle = 0; !actions.Stopping; cycle++)
             {
                 yield return HoldAction(target, seconds, variant);
+                slept += seconds;
                 if (actions.Stopping || target != CatPose.Curl) break;
                 // Eyes, then head; then either back to sleep or up.
                 yield return EdgeAction(CatMotionGraph.Edge(CatPose.Curl, CatPose.AwakeCurl));
                 yield return EdgeAction(CatMotionGraph.Edge(CatPose.AwakeCurl, CatPose.CurlHeadUp));
                 if (!actions.Stopping) yield return HoldAction(CatPose.CurlHeadUp, 3);
                 yield return EdgeAction(CatMotionGraph.Edge(CatPose.CurlHeadUp, CatPose.LoweredCurl));
+                if (sleepBudget > 0)
+                {
+                    float left = sleepBudget - slept;
+                    if (actions.Stopping || left < CatCabTemperament.HoldFloor) break;
+                    yield return EdgeAction(CatMotionGraph.Edge(CatPose.LoweredCurl, CatPose.Curl));
+                    seconds = Mathf.Min(left, Random.Range(CatCabTemperament.SleepStretchMin, CatCabTemperament.SleepStretchMax));
+                    continue;
+                }
                 if (actions.Stopping || cycle >= 1 || Random.value > ResettleChance) break;
                 yield return EdgeAction(CatMotionGraph.Edge(CatPose.LoweredCurl, CatPose.Curl));
                 seconds = Random.Range(6f, 10f);
@@ -76,21 +88,32 @@ namespace DVCat
         }
         internal static float ResettleChance = .4f;
 
-        bool StartRest(string name, CatPose target, float seconds, CatPoseHold variant = null)
+        bool StartRest(string name, CatPose target, float seconds, CatPoseHold variant = null, float sleepBudget = 0)
         {
             if (!RoomFor(target)) { Journal("ACTIVITY refused: " + name + " has no room here"); return false; }
             var frame = support.frame;
             restRoot = frame.InverseTransformPoint(transform.position); restFacing = Quaternion.Inverse(frame.rotation) * transform.rotation;
             groundProbeY = groundProbeFloor = transform.position.y; groundFlatOffset = 0;
             if (support.car) activityPatch = CurrentMap?.Nearest(restRoot, .3f, .15f)?.patch;
-            if (!actions.Start(name, RestScript(target, seconds, variant), frame, support.car, true)) return false;
-            Journal("ACTIVITY " + name); Diagnostic?.Invoke("Cat " + Record.Id + " automatic activity " + name);
+            if (!actions.Start(name, RestScript(target, seconds, variant, sleepBudget), frame, support.car, true)) return false;
+            Journal("ACTIVITY " + name + (CabResident ? " for " + (sleepBudget > 0 ? sleepBudget : seconds).ToString("F0") + " s (" + CatCabTemperament.Name(CatCabTemperament.Value) + " cab)" : ""));
+            Diagnostic?.Invoke("Cat " + Record.Id + " automatic activity " + name);
             return true;
         }
 
         bool BeginRestRecipe(string name)
         {
             if (!RestRecipes.TryGetValue(name, out var plan)) return false;
+            // 1.1.3: in the cab, loafs last at least 20 s and sleeps 5 to 30 minutes, set by the cab temperament.
+            if (CabResident)
+            {
+                if (plan.target == CatPose.Curl)
+                {
+                    float budget = CatCabTemperament.SleepSeconds();
+                    return StartRest(name, plan.target, Mathf.Min(budget, Random.Range(CatCabTemperament.SleepStretchMin, CatCabTemperament.SleepStretchMax)), plan.variant, budget);
+                }
+                return StartRest(name, plan.target, CatCabTemperament.LoafSeconds(CatCabTemperament.Value), plan.variant);
+            }
             return StartRest(name, plan.target, plan.seconds, plan.variant);
         }
 
@@ -110,6 +133,7 @@ namespace DVCat
         bool MaybeSitDown(float dt, bool longRest, float seconds)
         {
             if (!longRest || settledFor < CasualSitDelay || settledFor - dt >= CasualSitDelay || actions.Pose != CatPose.Stand) return false;
+            if (CabResident) seconds = CatCabTemperament.SitSeconds(CatCabTemperament.Value);
             return StartRest("Sit", CatPose.Sit, Mathf.Max(1f, seconds));
         }
 
@@ -314,7 +338,7 @@ namespace DVCat
             if (finishedCar) { support = AnchorOnVehicle(transform.position, finishedCar); transform.SetParent(support.frame, true); RememberSafe(); alignPending = legs.Count == 0; }
             else SetGroundPlanted();
             Capture();
-            wait = GroundUrgent || groundGoalActive ? 0 : wasRest ? .2f : GroundRestLength();
+            wait = GroundUrgent || groundGoalActive ? 0 : wasRest ? .2f : CabResident ? CatCabTemperament.Pause(CatCabTemperament.Value) : GroundRestLength();
         }
         void CancelActivity() { actions.Reset(); activityRub = false; requestedActivity = null; }
 

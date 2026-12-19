@@ -16,7 +16,7 @@ namespace DVCat
         // Steepest ground a cat walks on: 45 degrees. The real crossing edges measure about 34.
         const float SlopeNormal = .70f;
         const float StopDistance = 2.5f, ResumeDistance = 3.5f, ArrivalTolerance = .1f, BoardApproach = 3.5f, BoardHandoff = 10f;
-        const float GaitBlend = .08f, NativeWalkSpeed = .47f, NativeRunSpeed = 2.45f, CallRecoverySeconds = 25f, BoardFallbackSeconds = 30f, TrainLeavingSeconds = 1.5f;
+        const float GaitBlend = .08f, NativeWalkSpeed = .47f, NativeRunSpeed = 2.45f, TrainLeavingSeconds = 1.5f;
         static int GroundMask => OwnedCatPhysics.Clearance;
         static readonly float[] GroundHeadings = { 0f, 30f, -30f, 60f, -60f };
         static readonly Vector3[] GroundFootprint = { Vector3.right * GroundRadius, Vector3.left * GroundRadius, Vector3.forward * GroundRadius, Vector3.back * GroundRadius };
@@ -26,8 +26,10 @@ namespace DVCat
 
         bool catchingUp, following, groundGoalActive, rubAligned;
         float groundGaitTime, groundBlocked, settledFor, groundCapture, groundProbeY, groundProbeFloor, groundFlatOffset;
-        float trainLeaving, boardTime, boardRetry, callElapsed;
-        Vector3 groundGoal, boardSpot;
+        float trainLeaving, boardRetry;
+        readonly CatStallClock boardStall = new CatStallClock(), callStall = new CatStallClock();
+        const string MeasuringStatus = "Measuring this vehicle";
+        Vector3 groundGoal;
         float headingBias, headingBiasUntil;
         GroundRub groundRub;
 
@@ -225,22 +227,21 @@ namespace DVCat
         bool TickBoardFallback(float dt)
         {
             var car = BoardTarget;
-            if (!car || !car.cabTeleportDestination) { trainLeaving = boardTime = 0; return false; }
+            if (!car || !car.cabTeleportDestination) { trainLeaving = 0; boardStall.Reset(); return false; }
             trainLeaving = Mathf.Abs(car.GetForwardSpeed()) > 10f / 3.6f ? trainLeaving + dt : 0;
             // Counts a planned route that is getting nowhere, as well as having no route at all.
-            bool shifted = (transform.position - boardSpot).sqrMagnitude > .09f;
-            if (shifted) boardSpot = transform.position;
-            boardTime = GroundBoardingNow() && (legs.Count == 0 || !shifted) ? boardTime + dt : 0;
-            if (trainLeaving < TrainLeavingSeconds && boardTime < BoardFallbackSeconds) return false;
+            if (GroundBoardingNow()) boardStall.Tick(dt, transform.parent, transform.localPosition, Status == MeasuringStatus);
+            else boardStall.Reset();
+            if (trainLeaving < TrainLeavingSeconds && !boardStall.Expired) return false;
             boardRetry -= dt; if (boardRetry > 0) return false;
             boardRetry = 1;
-            string why = trainLeaving >= TrainLeavingSeconds ? "train moving" : "no boarding route in time";
+            string why = trainLeaving >= TrainLeavingSeconds ? "train moving" : "no progress boarding in " + CatStallClock.Limit + " s";
             CancelActivity(); ClearGroundTravel();
-            if (TryCabFallback(car)) { Journal("FALLBACK teleported into cab: " + why); boardTime = trainLeaving = 0; return true; }
+            if (TryCabFallback(car)) { Journal("FALLBACK teleported into cab: " + why); trainLeaving = 0; boardStall.Reset(); return true; }
             if (trainLeaving > 6f && car.loadedInterior)
             {
                 CancelPlan(); CancelActivity(); Plant(world.Anchor(car.cabTeleportDestination.transform.position, car), Heading);
-                intent.EnterCab(car); boardTime = trainLeaving = 0;
+                intent.EnterCab(car); trainLeaving = 0; boardStall.Reset();
                 Journal("FALLBACK placed at cab anchor: " + why); return true;
             }
             Journal("FALLBACK into cab refused: " + why);
@@ -250,12 +251,13 @@ namespace DVCat
         // A call from outside must never leave the cat stuck on a vehicle.
         bool TickCallRecovery(float dt)
         {
-            callElapsed = support.car && intent.called && Intent == Intention.Follow ? callElapsed + dt : 0;
-            if (callElapsed < CallRecoverySeconds || active != null || !TryRecoveryNearPlayer(out var ground)) return false;
+            if (!support.car || !intent.called || Intent != Intention.Follow) { callStall.Reset(); return false; }
+            callStall.Tick(dt, transform.parent, transform.localPosition, Status == MeasuringStatus);
+            if (!callStall.Expired || active != null || !TryRecoveryNearPlayer(out var ground)) return false;
             CancelPlan(); CancelActivity();
             transform.SetParent(WorldMover.OriginShiftParent, true); transform.position = ground;
-            SetGroundPlanted(); Capture(); callElapsed = 0;
-            Journal("FALLBACK returned to player: no route off vehicle in " + CallRecoverySeconds + " s");
+            SetGroundPlanted(); Capture(); callStall.Reset();
+            Journal("FALLBACK returned to player: no progress off the vehicle in " + CatStallClock.Limit + " s");
             return true;
         }
 

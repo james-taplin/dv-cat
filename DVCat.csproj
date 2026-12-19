@@ -4,7 +4,7 @@
     <LangVersion>latest</LangVersion>
     <EnableDefaultItems>false</EnableDefaultItems>
     <AssemblyName>DVCat</AssemblyName>
-    <Version>1.1.1</Version>
+    <Version>1.2.0</Version>
     <Managed>$(DVRoot)\DerailValley_Data\Managed</Managed>
     <Mods>$(DVRoot)\Mods</Mods>
   </PropertyGroup>
