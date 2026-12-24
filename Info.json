@@ -3,6 +3,7 @@
   "DisplayName": "DV CAT (1.2.0 beta)",
   "Author": "James",
   "HomePage": "https://www.nexusmods.com/derailvalley/mods/1855",
+  "Repository": "https://raw.githubusercontent.com/james-taplin/dv-cat/main/repository.json",
   "Version": "1.2.0",
   "ManagerVersion": "0.27.3",
   "MultiplayerCompatibility": "Client",

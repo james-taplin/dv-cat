@@ -4,7 +4,7 @@ DV CAT is a companion cat mod for Derail Valley. Feed a street cat a parcel of R
 
 ## Source and status
 
-This repository holds the managed source for **1.2.0 beta**. The game, third-party mod assemblies, cat asset bundles and install ZIP are outside this repository. The compiled DLL needs the mod's runtime assets to run in-game. The beta build recorded 305 passing offline checks. In-game verification of the latest changes is pending.
+This repository holds the managed source for **1.2.0 beta**. The game, third-party mod assemblies and cat asset bundles are outside this repository. The installable ZIP is on the [releases page](https://github.com/james-taplin/dv-cat/releases) and [Nexus Mods](https://www.nexusmods.com/derailvalley/mods/1855). The compiled DLL needs the mod's runtime assets to run in-game. The beta build recorded 305 passing offline checks. In-game verification of the latest changes is pending.
 
 ## Compile the managed DLL
 
