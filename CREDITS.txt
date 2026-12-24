@@ -44,7 +44,7 @@ Their Black, Gray, White Spotted and Yellow coat textures are Altfuture content.
 Project work
 
 Companion rig, fur, mouth changes and new animations: James.
-All 63 cat sounds: recorded, selected and prepared by James.
+All 89 cat sounds: recorded, selected and prepared by James.
 
 Requirements
 
