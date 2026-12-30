@@ -50,14 +50,16 @@ namespace DVCat
         readonly Texture2D[] requested = new Texture2D[3];
         readonly Assets assets;
         readonly SkinnedMeshRenderer skin;
+        readonly CatDress dress;
         SkinnedMeshRenderer shells;
         Material source, detailCoat, fur;
         int quality = -1, edge = -1;
         float length = -1f, growth;
         bool detail, orphaned;
 
-        internal OwnedCatFur(SkinnedMeshRenderer skin, Assets assets)
+        internal OwnedCatFur(SkinnedMeshRenderer skin, Assets assets, CatDress dress = null)
         {
+            this.dress=dress;
             this.skin=skin;
             this.assets=assets;
         }
@@ -97,7 +99,7 @@ namespace DVCat
                     detailCoat.SetTexture("_DetailAlbedoMap",assets.Detail);
                     detailCoat.SetTextureScale("_DetailAlbedoMap",Vector2.one*8f);
                     detailCoat.SetTexture("_DetailNormalMap",assets.Normal);
-                    detailCoat.SetTexture("_DetailMask",assets.Mask);
+                    detailCoat.SetTexture("_DetailMask",Furred);
                     detailCoat.EnableKeyword("_DETAIL_MULX2");
                     skin.sharedMaterial=detailCoat;
                 }
@@ -111,6 +113,8 @@ namespace DVCat
                 var map=texture as Texture2D;
                 SetMip(i,map && map.streamingMipmaps ? map : null);
             }
+            if(shells && shells.sharedMesh!=Hair){RemoveShells();quality=-1;}   // the cat changed its surface
+            if(detailCoat && detailCoat.GetTexture("_DetailMask")!=Furred)detailCoat.SetTexture("_DetailMask",Furred);
             int selected=Mathf.Clamp(settings.CatFurQuality,0,3);
             if(selected!=quality)
             {
@@ -119,10 +123,10 @@ namespace DVCat
                 else
                 {
                     if(!shells)CreateShells();
-                    fur.shader=assets.Shaders[quality-1];
+                    fur.shader=Cuts[quality-1];
                     fur.SetTexture("_NoiseTex",assets.Noise);
                     fur.SetTexture("_DetailAlbedoMap",assets.Detail);
-                    fur.SetTexture("_DetailMask",assets.Mask);
+                    fur.SetTexture("_DetailMask",Furred);
                     fur.SetFloat("_DetailScale",8f);
                     edge=-1;length=-1f;
                     fur.SetFloat("_FurGrow",growth);
@@ -142,12 +146,16 @@ namespace DVCat
             growth=nextGrowth;
         }
 
+        Mesh Hair => dress!=null ? dress.Fur(assets.Mesh) : assets.Mesh;
+        Texture2D Furred => dress!=null ? dress.Mask(assets.Mask) : assets.Mask;
+        Shader[] Cuts => dress!=null ? dress.Shaders(assets.Shaders) : assets.Shaders;
+
         void CreateShells()
         {
             var owner=new GameObject("Owned cat fur"){layer=skin.gameObject.layer};
             owner.transform.SetParent(skin.transform,false);
             shells=owner.AddComponent<SkinnedMeshRenderer>();
-            shells.sharedMesh=assets.Mesh;
+            shells.sharedMesh=Hair;
             shells.bones=skin.bones;
             shells.rootBone=skin.rootBone;
             var bounds=skin.localBounds;bounds.Expand(.035f);shells.localBounds=bounds;
@@ -156,7 +164,7 @@ namespace DVCat
             shells.receiveShadows=true;
             shells.motionVectorGenerationMode=MotionVectorGenerationMode.Object;
             shells.skinnedMotionVectors=true;
-            fur=new Material(assets.Shaders[quality-1]){name="Owned cat fur"};
+            fur=new Material(Cuts[quality-1]){name="Owned cat fur"};
             shells.sharedMaterial=fur;
         }
 

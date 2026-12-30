@@ -27,25 +27,12 @@ namespace DVCat
             return identity;
         }
         internal OwnedCatFur.Assets Fur;
+        // 1.2: only drawn, never measured; without it the cat wears its own surface.
+        internal CatSmoothLook Smooth;
         public GameObject Model;
         public HighJumpProfile Profile;
         public HighJumpProfile DropProfile;
         public CatRootPath TurnRight,TurnLeft,StepUp,StepDown,Pounce,Stalk,RunPounce;
-        public Vector3 PounceForeAtLand {
-            get {
-                float index=Pounce.forepawLandT*50;int i=Mathf.FloorToInt(index);var frames=RootShapes["Pounce"];
-                return Vector3.Lerp((frames[i].foreL+frames[i].foreR)*.5f,(frames[i+1].foreL+frames[i+1].foreR)*.5f,index-i);
-            }
-        }
-        public float PounceTargetDistance => Pounce.At(Pounce.forepawLandT).z+PounceForeAtLand.z;
-        public Vector3 RunPounceForeAtLand {
-            get {
-                float index=RunPounce.forepawLandT*50;int i=Mathf.FloorToInt(index);var frames=RootShapes["RunPounce"];
-                return Vector3.Lerp((frames[i].foreL+frames[i].foreR)*.5f,(frames[i+1].foreL+frames[i+1].foreR)*.5f,index-i);
-            }
-        }
-        public float RunPounceTargetDistance => RunPounce.At(RunPounce.forepawLandT).z+RunPounceForeAtLand.z;
-        public Dictionary<string,HighJumpProfile.Frame[]> RootShapes=new Dictionary<string,HighJumpProfile.Frame[]>();
         internal readonly Dictionary<string,CatRootPath> PlantedTurns=new Dictionary<string,CatRootPath>();
         public Dictionary<string, AnimationClip> Clips;
         public static OwnedCatLibrary Load(string modDirectory)
@@ -100,7 +87,7 @@ namespace DVCat
 
         IEnumerable<string> BundleFiles(Prepared prepared)
         {
-            foreach(var name in new[]{"ownedcatlocal","companionmotions","catjumprefinement","ownedcatmouth","catmotionv2","catverticalleapv1","cattailpilot","ownedcatfur"})
+            foreach(var name in new[]{"ownedcatlocal","companionmotions","catjumprefinement","ownedcatmouth","catmotionv2","catverticalleapv1","cattailpilot","ownedcatfur","ownedcatsmooth"})
                 yield return Path.Combine(directory,name);
             foreach(var path in CatRetainedMotions.BundleFiles(directory,prepared.Retained.OrDefault))yield return path;
             var natural=CatNaturalMotion.BundleFile(directory,prepared.Natural.OrDefault);
@@ -179,8 +166,7 @@ namespace DVCat
                     throw new InvalidDataException("Approved sit/rise transition missing or duration changed: "+name);
             Profile=HighJumpProfile.Load(directory);
             yield return null;
-            // Resolve same-name replacements before measuring any skin/body
-            // geometry. The master deliberately still contains old StepDown.
+            // Resolve same-name replacements. The master deliberately still contains old StepDown.
             Retained=CatRetainedMotions.Load(directory,Clips,prepared.Retained.Get(),Open);
             ResolvedContracts=Retained!=null&&Retained.Motions.ContainsKey("SeatedWash");
             yield return null;
@@ -198,12 +184,6 @@ namespace DVCat
                 VerticalProfile=HighJumpProfile.Load(directory,"verticalleap-profile.json");
                 VerticalProfile.catchBack=CatSurfaceMap.VerticalCatchBack;
             }
-            // Each skin measurement is its own step: together they are the heaviest part of the load.
-            if(v2)foreach(var name in new[]{"TurnAroundRight","TurnAroundLeft","StepUp","StepDown","Pounce","RunPounce"}){
-                RootShapes[name]=CatMotionShape.Measure(Model,Clips[name],name=="TurnAroundRight"?TurnRight:name=="TurnAroundLeft"?TurnLeft:null);
-                yield return null;
-            }
-            if(v2){RootShapes["DropDown"]=CatMotionShape.Measure(Model,Clips["DropDown"]);yield return null;}
             string tailPath=Path.Combine(directory,"cattailpilot");
             if(File.Exists(tailPath)){
                 tailPilot=Open(tailPath);
@@ -211,9 +191,6 @@ namespace DVCat
                 TailPilotClips=tailPilot.LoadAllAssets<AnimationClip>().ToDictionary(c=>c.name);
                 OwnedCatTailPilot.Validate(TailPilotClips);
             }
-            if(Retained!=null)foreach(var name in new[]{"HopLandingToWalk","HopLandingToRun","DropLandingToWalk","DropLandingToRun"})
-                if(Clips.ContainsKey(name)){RootShapes[name]=CatMotionShape.Measure(Model,Clips[name]);yield return null;}
-            if(Clips.ContainsKey("SeatedWash")){RootShapes["SeatedWash"]=CatMotionShape.Measure(Model,Clips["SeatedWash"]);yield return null;}
             if(Retained!=null)foreach(var name in new[]{"StepTurn45Left","StepTurn45Right","StepTurn90Left","StepTurn90Right"}){
                 var motion=Retained.Motions[name];
                 var path=new CatRootPath{seconds=motion.seconds,samples=new CatRootPath.Point[51]};
@@ -222,16 +199,7 @@ namespace DVCat
                     path.samples[i]=new CatRootPath.Point{t=i/50f,x=p.x,y=p.y,z=p.z,yaw=p.yaw};
                 }
                 PlantedTurns[name]=path;
-                RootShapes[name]=CatMotionShape.Measure(Model,Clips[name]);
-                yield return null;
             }
-            if(Retained!=null)foreach(var name in new[]{"TightEdgeDropLeft","TightEdgeDropRight","TightEdgeDropStraight"}){
-                RootShapes[name]=CatMotionShape.Measure(Model,Clips[name]);
-                yield return null;
-            }
-            if(Retained!=null)foreach(var name in new[]{"FineStepForward","FineStepBackward","FineStepLeft","FineStepRight","QuarterTurnUpLeft","QuarterTurnUpRight","ShortBackstep"})
-                if(Clips.ContainsKey(name)){RootShapes[name]=CatMotionShape.Measure(Model,Clips[name]);yield return null;}
-            RootShapes["Hop"]=CatMotionShape.Measure(Model,Clips["Hop"]);
             yield return null;
             // A problem with the sounds must never cost the player their cat.
             try { Voices=CatVoiceBank.Build(prepared.Voices.Get()); }
@@ -242,13 +210,13 @@ namespace DVCat
                 try { Fur=new OwnedCatFur.Assets(furPath,Open); }
                 catch(Exception ex){Debug.LogWarning("[DVCat] Owned cat fur unavailable: "+ex.Message);}
             }
-            // Measure the selected clips once during library initialization,
-            // before an owned cat starts its time-sliced navigation. Runtime
-            // clearance never instantiates/bakes an avatar on a decision tick.
-            foreach(var name in new[]{"CatSimple_Idle_1","CatSimple_Walk_F_RM","CatSimple_Sit_loop_1","StandToSit","SitToStand","HighLadderJump","CatSimple_Eating","CatSimple_Lick","CatSimple_Scratching"})
-                if(!RootShapes.ContainsKey(name)){RootShapes[name]=CatMotionShape.Measure(Model,Clips[name]);yield return null;}
+            string smoothPath=Path.Combine(directory,"ownedcatsmooth");
+            if(File.Exists(smoothPath)){
+                try { Smooth=new CatSmoothLook(smoothPath,Open,Model); }
+                catch(Exception ex){Debug.LogWarning("[DVCat] Finer cat shape unavailable: "+ex.Message);}
+            }
         }
-        public void Dispose() { ReleaseUnclaimed();Natural?.Dispose();Natural=null;Voices?.Dispose();Voices=null;Retained?.Dispose();Retained=null;Fur?.Dispose();Fur=null;if(verticalLeap)verticalLeap.Unload(true);if(mouth)mouth.Unload(true);if(tailPilot)tailPilot.Unload(true);if(approved)approved.Unload(true);if(refined) refined.Unload(true); if(motions) motions.Unload(true); if(local) local.Unload(true); }
+        public void Dispose() { ReleaseUnclaimed();Natural?.Dispose();Natural=null;Voices?.Dispose();Voices=null;Retained?.Dispose();Retained=null;Fur?.Dispose();Fur=null;Smooth?.Dispose();Smooth=null;if(verticalLeap)verticalLeap.Unload(true);if(mouth)mouth.Unload(true);if(tailPilot)tailPilot.Unload(true);if(approved)approved.Unload(true);if(refined) refined.Unload(true); if(motions) motions.Unload(true); if(local) local.Unload(true); }
     }
 }
 

@@ -72,6 +72,8 @@ namespace DVCat
 
         public OwnedCatTailPilot TailPilot { get; private set; }
         internal OwnedCatMouth Mouth { get; private set; }
+        // The finer surface, whose helper joints follow every picture.
+        internal CatDress Dress;
         public void ClearExpressionImmediately(){Overlays?.ClearImmediately();TailPilot?.ClearImmediately();}
         public OwnedCatAnimation(GameObject visual, Animator animator, System.Collections.Generic.Dictionary<string, AnimationClip> clips = null, System.Collections.Generic.Dictionary<string, AnimationClip> tailClips = null, System.Collections.Generic.Dictionary<string, AnimationClip> mouthClips = null, AvatarMask mouthMask = null)
         {
@@ -176,6 +178,7 @@ namespace DVCat
             graph.Evaluate(0f);
             visual.transform.localPosition = Vector3.zero;
             visual.transform.localRotation = Quaternion.identity;
+            Dress?.Follow();
         }
 
         public void Dispose() { if (graph.IsValid()) { graph.Destroy(); Overlays?.Dispose();TailPilot?.Dispose(); } }

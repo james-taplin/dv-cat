@@ -1,10 +1,10 @@
 # DV CAT
 
-DV CAT is a companion cat mod for Derail Valley. Feed a street cat a parcel of Rabbit Meat to adopt it. It keeps its coat, follows you around the railway and can ride in the cab. Use the communications radio to call, place or release your cat. Adoption and petting use desktop controls.
+DV CAT is a companion cat mod for Derail Valley. Feed a street cat a parcel of Rabbit Meat to adopt it. It keeps its coat, follows you around the railway and can ride in the cab. Use the communications radio to call, place or release your cat. A call also reaches a saved cat in a loco across the map. Adoption and petting use desktop controls.
 
 ## Source and status
 
-This repository holds the managed source for **1.2.0 beta**. The game, third-party mod assemblies and cat asset bundles are outside this repository. The installable ZIP is on the [releases page](https://github.com/james-taplin/dv-cat/releases) and [Nexus Mods](https://www.nexusmods.com/derailvalley/mods/1855). The compiled DLL needs the mod's runtime assets to run in-game. The beta build recorded 305 passing offline checks. In-game verification of the latest changes is pending.
+This repository holds the managed source for **1.2.0**. The game, third-party mod assemblies and cat asset bundles are outside this repository. The installable ZIP is on the [releases page](https://github.com/james-taplin/dv-cat/releases) and [Nexus Mods](https://www.nexusmods.com/derailvalley/mods/1855). The compiled DLL needs the mod's runtime assets to run in-game. The build recorded 333 passing offline checks. In-game verification of the latest changes is pending.
 
 ## Compile the managed DLL
 

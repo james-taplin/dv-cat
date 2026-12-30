@@ -26,8 +26,10 @@ namespace DVCat
 
         bool catchingUp, following, groundGoalActive, rubAligned;
         float groundGaitTime, groundBlocked, settledFor, groundCapture, groundProbeY, groundProbeFloor, groundFlatOffset;
-        float trainLeaving, boardRetry;
+        float trainLeaving, boardRetry, footingRetry;
+        TrainCar stalledFor;
         readonly CatStallClock boardStall = new CatStallClock(), callStall = new CatStallClock();
+        const float BlockedCrawl = .1f; // metres a second
         const string MeasuringStatus = "Measuring this vehicle";
         Vector3 groundGoal;
         float headingBias, headingBiasUntil;
@@ -44,6 +46,14 @@ namespace DVCat
         {
             var p = transform.position - WorldMover.currentMove;
             CatJournal.Write("(" + p.x.ToString("F1") + "," + p.y.ToString("F1") + "," + p.z.ToString("F1") + ") " + Intent + " | " + line);
+        }
+
+        // A refused fallback is tried again every second or so. Each reason is written once a minute at most.
+        readonly Dictionary<string, float> refusalWritten = new Dictionary<string, float>();
+        void JournalRefusal(string line)
+        {
+            if (refusalWritten.TryGetValue(line, out float at) && clock - at < 60f) return;
+            refusalWritten[line] = clock; Journal(line);
         }
 
         internal static bool Ground(Vector3 candidate, out Vector3 support, GameObject ignore = null)
@@ -161,7 +171,8 @@ namespace DVCat
                     var offset = toe.point - hit.point;
                     float expectedRise = -(hit.normal.x * offset.x + hit.normal.z * offset.z) / hit.normal.y;
                     // A discrete tread under either end supports a small step; a slope keeps its centre height.
-                    if (toe.point.y - hit.point.y - expectedRise > .04f && toe.point.y - from.y <= GroundStep && toe.point.y > landing.y) landing.y = toe.point.y;
+                    // Past a platform edge the floor is further down than that, and the hind paws alone do not hold the cat up.
+                    if (toe.point.y - hit.point.y - expectedRise > .04f && toe.point.y - hit.point.y <= GroundStep && toe.point.y - from.y <= GroundStep && toe.point.y > landing.y) landing.y = toe.point.y;
                 }
             }
             if (Mathf.Abs(landing.y - from.y) > GroundStep) { reason = "step too high"; return false; }
@@ -231,7 +242,9 @@ namespace DVCat
             trainLeaving = Mathf.Abs(car.GetForwardSpeed()) > 10f / 3.6f ? trainLeaving + dt : 0;
             // Counts a planned route that is getting nowhere, as well as having no route at all.
             if (GroundBoardingNow()) boardStall.Tick(dt, transform.parent, transform.localPosition, Status == MeasuringStatus);
-            else boardStall.Reset();
+            // Pacing off along a platform and back is not a fresh start, or it could go on for ever.
+            else if (car != stalledFor || Mathf.Abs(car.GetForwardSpeed()) > .05f) boardStall.Reset();
+            stalledFor = car;
             if (trainLeaving < TrainLeavingSeconds && !boardStall.Expired) return false;
             boardRetry -= dt; if (boardRetry > 0) return false;
             boardRetry = 1;
@@ -244,7 +257,7 @@ namespace DVCat
                 intent.EnterCab(car); trainLeaving = 0; boardStall.Reset();
                 Journal("FALLBACK placed at cab anchor: " + why); return true;
             }
-            Journal("FALLBACK into cab refused: " + why);
+            JournalRefusal("FALLBACK into cab refused: " + why);
             return false;
         }
 
@@ -271,9 +284,31 @@ namespace DVCat
             SetStatus("Waiting in cab; cab interior is unloaded");
         }
 
+        // How far the floor under the cat's centre may be from where it stands, and how far past an edge its centre may be.
+        // Kilometres from the world's origin, positions round to about a millimetre, so a cat stopped right at a platform
+        // edge can end up a hair over it. Nothing steps further out than that: each step needs floor under its centre.
+        const float FootingReach = .2f, BrinkSlack = .02f;
+        bool Footed(Vector3 at, out string why)
+        {
+            if (GroundSupport(at, out var floor, out why, world.Ignore) && Vector3.Distance(floor.point, at) <= FootingReach) return true;
+            if (why != null && why != "floor missing") return false;
+            foreach (var offset in GroundFootprint)
+                if (GroundSupport(at + offset * (BrinkSlack / GroundRadius), out floor, out _, world.Ignore) && Vector3.Distance(floor.point, at) <= BrinkSlack * 2) { why = null; return true; }
+            return false;
+        }
+
+        // Where a cat saved or found at this point can stand: there, or just beside it if it had stopped right at an edge.
+        static bool StandingSpot(Vector3 at, out Vector3 spot, GameObject ignore)
+        {
+            if (Ground(at, out spot, ignore) && Vector3.Distance(at, spot) <= .4f) return true;
+            foreach (var offset in GroundFootprint)
+                if (Ground(at + offset * (BrinkSlack / GroundRadius), out spot, ignore) && Vector3.Distance(at, spot) <= BrinkSlack * 2) return true;
+            return false;
+        }
+
         void TickGround(float dt)
         {
-            if (!GroundSupport(transform.position, out var floorHit, out var unsupported, world.Ignore) || Vector3.Distance(floorHit.point, transform.position) > .2f)
+            if (!Footed(transform.position, out var unsupported))
             {
                 TickLostFooting(dt, unsupported);
                 return;
@@ -334,15 +369,21 @@ namespace DVCat
                 SetGroundPlanted(); Capture(); Journal("GROUND stepped off steep footing");
                 return;
             }
-            if (groundBlocked <= 4f) return;
-            if (TryRecoveryNearPlayer(out var recovered))
-            {
-                transform.position = recovered; groundBlocked = 0; following = false;
-                SetGroundPlanted(); Capture(); Journal("GROUND recovered near player");
-                return;
-            }
+            if (groundBlocked <= 4f) { footingRetry = 0; return; }
+            footingRetry -= dt; if (footingRetry > 0) return;
+            footingRetry = 1;
+            if (TryRecoveryNearPlayer(out var found)) { Regain(found, "GROUND recovered near player"); return; }
             var car = PlayerManager.Car;
-            if (car && car.cabTeleportDestination && TryCabFallback(car)) { groundBlocked = 0; Journal("FALLBACK teleported into cab: lost footing beside the train"); }
+            if (car && car.cabTeleportDestination && TryCabFallback(car)) { groundBlocked = 0; Journal("FALLBACK teleported into cab: lost footing beside the train"); return; }
+            // The player is aboard something with no cab floor to go to: solid ground close by, or else where it last stood.
+            if (TryStepToLevel(out found)) Regain(found, "GROUND found footing close by");
+            else if (Ground(safeAbsolute + WorldMover.currentMove, out found, world.Ignore)) Regain(found, "GROUND went back to where it last stood");
+        }
+
+        void Regain(Vector3 ground, string line)
+        {
+            transform.position = ground; groundBlocked = 0; following = false;
+            SetGroundPlanted(); Capture(); Journal(line);
         }
 
         // The vehicle whose body last blocked a ground step, so a boarding cat pressed against it knows to step clear.
@@ -506,7 +547,9 @@ namespace DVCat
             SyncGroundSupport();
             float travelled = Vector3.Distance(start, transform.position);
             // The tail of a stop clip moves too little to count; that is not being blocked.
-            if (travelled < .000001f && wantedDistance <= .0001f) { groundBlocked = 0; settledFor = 0; Attention(dt, .6f); Sample(stride.clip, stride.time, dt, GaitBlend); return; }
+            // Nor is a first step under a millimetre with nothing in the way: kilometres from the world's origin, positions round it off.
+            // Only getting along properly clears the time spent blocked, so a cat edging along a wall still counts as stuck.
+            if (travelled < .000001f && wantedDistance <= (reason == null ? .001f : .0001f)) { if (groundBlocked > 0) groundBlocked += dt; settledFor = 0; Attention(dt, .6f); Sample(stride.clip, stride.time, dt, GaitBlend); return; }
             if (travelled < .000001f && pivotDegrees > .001f)
             {
                 groundBlocked += dt;
@@ -521,7 +564,7 @@ namespace DVCat
                 loco.Halt();
                 groundBlocked += dt; GroundRest("Sitting; " + reason, dt); return;
             }
-            groundBlocked = 0; settledFor = 0;
+            groundBlocked = groundBlocked > 0 && travelled < BlockedCrawl * dt ? groundBlocked + dt : 0; settledFor = 0;
             // Paws keep pace with the ground actually covered, as when slowing for a corner.
             stride.time = loco.ApplyTravel(wantedDistance > 0 ? travelled / wantedDistance : 1, stride.time);
             Attention(dt, .6f);

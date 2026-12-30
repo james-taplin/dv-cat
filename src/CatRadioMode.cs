@@ -114,8 +114,11 @@ namespace DVCat
             var body = Main.Cats ? Main.Cats.RadioBody : null;
             if (!body)
             {
-                // 1.2: an owned cat that has not appeared yet is not "no cat"; its reason is in Player.log and the settings status.
-                radio.deleteControl.display.SetAction(Main.Cats && Main.Cats.OwnsCat ? "Cat not here yet" : "No owned cat");
+                // 1.2: a saved cat that has not appeared yet can be called to the player; it only boards something standing still.
+                if (page == Page.Call && Main.Cats && Main.Cats.Summon())
+                    radio.deleteControl.display.SetAction(PlayerManager.Car && Mathf.Abs(PlayerManager.Car.GetForwardSpeed()) > .05f ? "Comes when stopped" : "Cat is coming");
+                // Otherwise it is still not "no cat"; its reason is in Player.log and the settings status.
+                else radio.deleteControl.display.SetAction(Main.Cats && Main.Cats.OwnsCat ? "Cat not here yet" : "No owned cat");
                 return;
             }
             if (page == Page.Call)

@@ -13,8 +13,9 @@ The following bundled meshes use the original Altfuture cat surface and UV layou
 VanillaEnhancedSkin in ownedcatlocal: body with the companion rig and weights.
 VanillaEnhancedMouthSkin in ownedcatmouth: body with the added mouth and jaw work.
 furmesh in ownedcatfur: a copy of that surface for the fur layers.
+SmoothCat and SmoothFur in ownedcatsmooth: a finer surface made from it, for the body and the fur layers.
 
-The companion rig, weights, mouth changes and fur system are by James.
+The companion rig, weights, mouth changes and fur system are by James. The finer surface and its weights were made for this project with Claude.
 
 Original animation sources
 

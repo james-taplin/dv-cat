@@ -29,6 +29,7 @@ namespace DVCat
         OwnedCatLibrary library;
         OwnedCatAnimation posePlayer;
         OwnedCatFur fur;
+        CatDress dress;
         Renderer[] renderers;
         CatNavigationWorld world;
         CatLocomotion loco;
@@ -66,7 +67,7 @@ namespace DVCat
                 }
                 else
                 {
-                    if (!Ground(position, out var groundPoint, source) || Vector3.Distance(position, groundPoint) > .4f) { adapter.Dispose(); throw new InvalidOperationException("Cat placement is unsupported or obstructed"); }
+                    if (!StandingSpot(position, out var groundPoint, source)) { adapter.Dispose(); throw new InvalidOperationException("Cat placement is unsupported or obstructed"); }
                     place = adapter.Anchor(groundPoint, null);
                 }
                 owner = new GameObject("owned_cat prepared " + record.Id);
@@ -83,8 +84,10 @@ namespace DVCat
                 foreach (var renderer in body.renderers) renderer.forceRenderingOff = true;
                 foreach (var renderer in body.Visual.GetComponentsInChildren<SkinnedMeshRenderer>(true)) renderer.updateWhenOffscreen = true;
                 body.Visual.SetActive(true);
-                body.posePlayer = new OwnedCatAnimation(body.Visual, body.Visual.GetComponent<Animator>(), library.Clips, library.TailPilotClips, library.MouthClips, library.MouthMask);
-                if (library.Fur != null) body.fur = new OwnedCatFur(skin, library.Fur);
+                if (library.Smooth != null) body.dress = new CatDress(body.Visual.transform, skin, library.Smooth);
+                body.posePlayer = new OwnedCatAnimation(body.Visual, body.Visual.GetComponent<Animator>(), library.Clips, library.TailPilotClips, library.MouthClips, library.MouthMask) { Dress = body.dress };
+                body.dress?.Wear(Main.Settings.CatFinerShape);
+                if (library.Fur != null) body.fur = new OwnedCatFur(skin, library.Fur, body.dress);
                 if (library.Voices != null) body.voice = new CatVoice(owner.transform, library.Voices);
                 body.Sample("CatSimple_Idle_1", 0, 0);
                 body.RememberSafe();
@@ -112,7 +115,7 @@ namespace DVCat
         }
         int Heading => world.Heading(transform.forward);
         void Update() { Step(Time.deltaTime); }
-        void LateUpdate() { if (committed) fur?.Tick(Main.CatDebugFrozen ? 0f : Time.deltaTime); }
+        void LateUpdate() { if (!committed) return; dress?.Wear(Main.Settings.CatFinerShape); fur?.Tick(Main.CatDebugFrozen ? 0f : Time.deltaTime); }
         internal void Step(float dt)
         {
             if (!committed || released || NeedsRestore || dt <= 0 || !OwnedCatRuntime.SimulationAllowed()) { voice?.Silence(); return; }
@@ -138,6 +141,7 @@ namespace DVCat
                 return;
             }
             if (OnGround) { if (!TickBoardFallback(dt)) TickGround(dt); return; }
+            boardStall.Reset();
             TickVehicle(dt);
         }
         void Advance(float dt)
@@ -257,28 +261,36 @@ namespace DVCat
             var terrain = SingletonBehaviour<TerrainGrid>.Instance;
             return WorldStreamingInit.IsLoaded && !UnloadWatcher.isUnloading && !FastTravelController.IsFastTravelling && terrain && terrain.IsInLoadedCell(point);
         }
-        // 1.2: homeGone places the cat beside the player whatever the saved position, because its home loco no longer exists.
-        internal static bool TryRebindSaved(OwnedCatLibrary library, GameObject template, CatRecord record, out OwnedCatBody rebound, bool following = false, bool homeGone = false)
+        // 1.2: besidePlayer places the cat with the player whatever the saved position: its home loco no longer exists, or the player called it.
+        // The record only changes once the cat stands somewhere safe, so a refusal leaves it as it was.
+        internal static bool TryRebindSaved(OwnedCatLibrary library, GameObject template, CatRecord record, out OwnedCatBody rebound, bool following = false, bool besidePlayer = false)
         {
             rebound = null; var player = PlayerManager.PlayerTransform;
-            if (!(following || homeGone) || !player || !OwnedCatRuntime.SimulationAllowed()) return false;
-            if (!homeGone)
+            if (!(following || besidePlayer) || !player || !OwnedCatRuntime.SimulationAllowed()) return false;
+            if (!besidePlayer)
             {
                 if (record.AbsolutePosition == null || record.AbsolutePosition.Length != 3) return false;
                 var saved = new Vector3((float)record.AbsolutePosition[0], (float)record.AbsolutePosition[1], (float)record.AbsolutePosition[2]) + WorldMover.currentMove;
                 if (Vector3.ProjectOnPlane(player.position - saved, Vector3.up).magnitude <= ReturnRadius) return false;
             }
-            for (int i = 0; i < 17; i++)
+            // A cat that comes to the player first tries .6 m and 1 m around them, level with their feet and not through
+            // a wall or a shut door; the wider search, which starts under the player, is what is left.
+            for (int i = besidePlayer ? -16 : 0; i < 17; i++)
             {
-                float radius = i == 0 ? 0 : i <= 8 ? 1.5f : 3;
+                bool near = i < 0;
+                float radius = near ? i < -8 ? .6f : 1 : i == 0 ? 0 : i <= 8 ? 1.5f : 3;
                 var seed = player.position + Quaternion.Euler(0, i * 45, 0) * Vector3.forward * radius;
                 foreach (var hit in Physics.RaycastAll(seed + Vector3.up * .5f, Vector3.down, 3, OwnedCatPhysics.Support, QueryTriggerInteraction.Ignore).OrderBy(h => h.distance))
                 {
                     if (!CatNavigationWorld.Usable(hit.collider) || hit.normal.y < .82f || !Loaded(hit.point)) continue;
                     var car = TrainCar.Resolve(hit.collider.gameObject);
                     if (car != PlayerManager.Car || car && Mathf.Abs(car.GetForwardSpeed()) > .05f) continue;
+                    if (near && (Mathf.Abs(hit.point.y - player.position.y) > .3f || Physics.Linecast(player.position + Vector3.up * .3f, hit.point + Vector3.up * .3f, OwnedCatPhysics.Clearance, QueryTriggerInteraction.Ignore))) continue;
                     OwnedCatCab room = null;
                     if (car && !OwnedCatCab.TryCreate(car, out room, out _)) continue;
+                    // With the player on the cab's own floor, so is the cat: not a step or shelf at its edge.
+                    if (near && room != null && room.Floor(room.Frame.InverseTransformPoint(player.position), out _) &&
+                        !room.Floor(room.Frame.InverseTransformPoint(hit.point), out _)) { room.Dispose(); continue; }
                     try
                     {
                         rebound = Prepare(library, template, record, hit.point, Quaternion.LookRotation(Vector3.ProjectOnPlane(player.forward, Vector3.up)), cab: room, exteriorSupport: car);

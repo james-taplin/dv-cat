@@ -17,6 +17,8 @@ namespace DVCat
         public int CatFurQuality = 2, CatFurEdgeMode = 0;
         public float CatFurLengthMm = 6f;
         public bool CatCoatDetail = true, CatFurReveal = true;
+        // 1.2: the finer surface; off brings back the cat as it was drawn before.
+        public bool CatFinerShape = true;
         public bool CatNavOverlay = false, CatFadeLeaps = false;
         public bool CatFreezeDebug;
         public float CatVoiceVolume = 1f;
@@ -118,8 +120,9 @@ namespace DVCat
             if(cats)cats.DrawName();
             Settings.CatThoughts = GUILayout.Toggle(Settings.CatThoughts,"Show my cat's thoughts now and then (your cat needs a name)");
             GUILayout.Label(cats ? cats.Status : "Cat runtime unavailable");
-            GUILayout.Label("Cat alpha: hold Rabbit Meat, aim close at a native street cat and left-click. One owned cat per save.");
+            GUILayout.Label("Hold Rabbit Meat, aim close at a native street cat and left-click. One owned cat per save.");
             GUILayout.Label("DV CAT radio: call your cat or aim to place it. Blue means supported, red means unavailable.");
+            Settings.CatFinerShape = GUILayout.Toggle(Settings.CatFinerShape,"Finer cat shape (smoother body, joints and tail)");
             GUILayout.Label("Owned cat fur");
             Settings.CatFurQuality = GUILayout.Toolbar(Settings.CatFurQuality, new[]{"Off","Low (8)","Medium (12)","High (20)"});
             GUILayout.Label("Fur length "+Settings.CatFurLengthMm.ToString("F1")+" mm");

@@ -600,7 +600,7 @@ namespace DVCat
             {
                 Journal("BOARD ground route blocked; trying another way");
                 if (leg.link != null) avoided[leg.link] = clock + 45;
-                groundBlocked = 0; CancelPlan();
+                groundBlocked = 0; CancelPlan(); boardStall.RoutePlanned(); // a way that turned out shut counts as a failed try
             }
         }
 

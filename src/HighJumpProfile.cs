@@ -14,11 +14,6 @@ namespace DVCat
             public float t;
             public Vector3 foreL,foreR,hindL,hindR;
             public Slice[] slices;
-            [JsonIgnore] public Vector3[] bodyVertices;
-            [JsonIgnore] public int[] bodyTriangles;
-            [JsonIgnore] public Bounds bodyBounds;
-            [JsonIgnore] public System.Collections.Generic.Dictionary<int,Vector3[]> clippedTriangles;
-            [JsonIgnore] public string[] bodyOwners;
             public Vector3 Front => (foreL+foreR)*.5f;
         }
         public Frame[] frames;

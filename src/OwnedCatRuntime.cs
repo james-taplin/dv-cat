@@ -110,6 +110,8 @@ namespace DVCat
         float homeMissingSince = -1;
         string lastWait;
         bool followRestore;
+        // 1.2: CALL CAT was used before the saved cat appeared. Never saved; ends when the cat is here.
+        bool summoned;
         bool HasUsableCat => saves && !dataBlocked && state?.Cat != null && !state.ConsumptionUncertain;
         internal bool CatNamed => HasUsableCat && state.Cat.Named;
         internal string CatName => CatNamed ? state.Cat.Name : null;
@@ -263,9 +265,11 @@ namespace DVCat
                         templates.TryGetValue(state.Cat.Appearance, out var recoveryTemplate) &&
                         OwnedCatBody.TryRebindSaved(Library, recoveryTemplate, state.Cat, out var rebound, followRestore || state.Cat.Mode == "Outdoor"))
                     { body = rebound; body.Diagnostic = message => Main.Entry.Logger.Log(message); Report("Owned cat rebound to checked player-area support"); }
+                    else if (summoned) AnswerSummons();
                     else Restore();
                     if (body)
                     {
+                        if (summoned) { summoned = false; body.CallCat(); }
                         if (lastWait != null) Main.Entry.Logger.Log("Cat restored after waiting " + (Time.unscaledTime - restoreSince).ToString("F0") + " s");
                         restoreSince = -1; followRestore = false; lastWait = null;
                     }
@@ -416,7 +420,7 @@ namespace DVCat
             if (!CanAbandon || !state.TryAbandon()) return false;
             var released = body;
 
-            body = null;
+            body = null; summoned = false;
             if (released)
             {
                 released.gameObject.SetActive(false);
@@ -526,6 +530,28 @@ namespace DVCat
 
         internal bool OwnsCat => saves && state?.Cat != null;
 
+        // 1.2: CALL CAT for a saved cat that is not in the world yet, such as one in a loco across the map.
+        internal bool Summon()
+        {
+            if (!HasUsableCat || body) return false;
+            if (!summoned) CatJournal.Write("SUMMON requested; saved mode=" + state.Cat.Mode);
+            summoned = true; nextRestore = 0;
+            return true;
+        }
+
+        // Its own place comes first, so a cat close by walks over as for any other call.
+        // Otherwise it comes to the player, as soon as there is a safe spot on something standing still.
+        void AnswerSummons()
+        {
+            try { Restore(); }
+            catch (InvalidOperationException) { } // Its saved spot is blocked; the player's side is tried below.
+            if (body || !SimulationAllowed() || !HasCoat(state.Cat.Appearance)) return;
+            if (!OwnedCatBody.TryRebindSaved(Library, templates[state.Cat.Appearance], state.Cat, out var beside, besidePlayer: true)) return;
+            body = beside; body.Diagnostic = message => Main.Entry.Logger.Log(message);
+            homeMissingSince = -1;
+            Report("owned_cat called from its saved place; now beside the player " + state.Cat.Id);
+        }
+
         static string ZoneKey(CattleZone zone)
         {
             var relative = "";
@@ -562,7 +588,7 @@ namespace DVCat
                 // After 5 s, the cat comes back beside the player instead of waiting for ever.
                 if (homeMissingSince < 0) homeMissingSince = Time.unscaledTime;
                 if (Time.unscaledTime - homeMissingSince >= 5f &&
-                    OwnedCatBody.TryRebindSaved(Library, template, state.Cat, out var beside, homeGone: true))
+                    OwnedCatBody.TryRebindSaved(Library, template, state.Cat, out var beside, besidePlayer: true))
                 {
                     body = beside; body.Diagnostic = message => Main.Entry.Logger.Log(message);
                     Report("owned_cat home loco is gone; returned beside the player " + state.Cat.Id);
@@ -579,7 +605,7 @@ namespace DVCat
                 OwnedCatCab context; string reason;
                 if (!OwnedCatCab.TryCreate(home, out context, out reason))
                 {
-                    Waiting(home ? "Cat: safe in your save; waiting for you to be in or beside its home loco " + home.ID
+                    Waiting(home ? "Cat: safe in your save; waiting for you to be in or beside its home loco " + home.ID + ", or to use CALL CAT"
                         : "Cat: safe in your save; its home loco is not in the world yet");
                     return;
                 }
@@ -664,7 +690,7 @@ namespace DVCat
             lateAttach = false;
             // 1.2: captured coats stay for the whole game run (see CaptureCoats).
             state = null; preservedRaw = null; dataBlocked = false; legacyRecord = false;
-            nextError = 0f; restoreSince = -1; followRestore = false; nextRestore = 0; nextCoatProbe = 0; lastWait = null; homeMissingSince = -1;
+            nextError = 0f; restoreSince = -1; followRestore = false; summoned = false; nextRestore = 0; nextCoatProbe = 0; lastWait = null; homeMissingSince = -1;
             Status = "Cat: waiting for session";
         }
         void OnDestroy()
